@@ -56,6 +56,18 @@ static void unitTests()
     CHECK(evaluateAddress(nullptr, "base+20", &e, &syms) == 0x1020);
     CHECK(!evaluateAddress(nullptr, "", &e) && !evaluateAddress(nullptr, "[[", &e) && !evaluateAddress(nullptr, "1+", &e));
 
+    // Tampon d'instantané : RAM et fichier mappé se comportent pareil, le déplacement transfère la propriété.
+    for (bool disk : {false, true}) {
+        SnapBuf a;
+        CHECK(a.allocate(3 << 20, disk) && a.size() == (3u << 20) && (!disk || a.onDisk() || SnapBuf::spillDirectory().empty()));
+        for (size_t i = 0; i < a.size(); i += 4093) a.data()[i] = static_cast<uint8_t>(i * 7);
+        a.shrink(1 << 20);
+        SnapBuf b = std::move(a);
+        bool same = b.size() == (1u << 20) && a.size() == 0 && a.data() == nullptr;
+        for (size_t i = 0; i < b.size(); i += 4093) same &= b.data()[i] == static_cast<uint8_t>(i * 7);
+        CHECK(same);
+    }
+
     // Charge utile de trainer : valeurs d'énumération forgées et troncatures refusées, jamais de plantage.
     TrainerConfig tc;
     tc.processName = "jeu";
@@ -92,6 +104,7 @@ static void unitTests()
 
 int main(int argc, char** argv)
 {
+    setenv("CHEATMAGIC_TMPDIR", "/var/tmp", 0); // ne pas écrire dans ~/.cache pendant les tests
     unitTests();
     if (argc < 2) {
         std::cerr << "usage: core_test <testgame>\n";
@@ -172,6 +185,30 @@ int main(int argc, char** argv)
     found = false;
     for (auto& h : sf.results(0, 1000)) found |= h.address == healthAddr + 4;
     CHECK(found);
+
+    std::cout << "== Valeur inconnue avec instantané sur disque\n";
+    if (SnapBuf::spillDirectory().empty()) {
+        std::cout << "  SAUTÉ : aucun dossier temporaire sur disque (" << "CHEATMAGIC_TMPDIR" << ")\n";
+    } else {
+        Scanner sd(proc);
+        ScanParams pd;
+        pd.type = ValueType::Float;
+        pd.scan = ScanType::Unknown;
+        pd.diskThreshold = 0; // force les fichiers mappés
+        CHECK(sd.firstScan(pd, &err));
+        CHECK(sd.count() > 0 && sd.snapshotBytes() > 0 && sd.snapshotBytesOnDisk() == sd.snapshotBytes());
+        const size_t all = sd.count();
+        sleepMs(200);
+        pd.scan = ScanType::Changed;
+        CHECK(sd.nextScan(pd, &err) && sd.count() > 0 && sd.count() < all);
+        found = false;
+        for (auto& h : sd.results(0, 100000)) found |= h.address == healthAddr + 4;
+        CHECK(found);
+        CHECK(sd.undo() && sd.count() == all && sd.snapshotBytesOnDisk() > 0);
+        pd.diskThreshold = ~0ull; // et le même scan entièrement en RAM
+        pd.scan = ScanType::Unknown;
+        CHECK(sd.firstScan(pd, &err) && sd.snapshotBytesOnDisk() == 0 && sd.snapshotBytes() > 0);
+    }
 
     std::cout << "== Texte et AOB\n";
     Scanner ss(proc);

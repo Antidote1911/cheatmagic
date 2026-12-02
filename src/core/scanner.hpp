@@ -1,6 +1,7 @@
 // CheatMagic - scanner de mémoire multithread (premier scan / scans suivants / annulation).
 #pragma once
 
+#include "snapbuf.hpp"
 #include "types.hpp"
 
 #include <atomic>
@@ -49,6 +50,10 @@ struct ScanParams {
     uint32_t alignment = 0; // 0 = taille du type
     bool pauseWhileScanning = false;
     std::string module;     // restreint le scan à un module (amélioration)
+    // Au-delà de ce volume d'instantané (scan « valeur inconnue » et scans suivants tant que les
+    // résultats restent denses), les données vont dans des fichiers temporaires mappés au lieu
+    // de la RAM. ~0 = toujours en RAM.
+    uint64_t diskThreshold = 512ull << 20;
 };
 
 struct ScanHit {
@@ -61,7 +66,7 @@ struct ResultBlock {
     // Mode dense : instantané d'une zone + bitmap des emplacements encore candidats.
     uint64_t base = 0;
     uint32_t step = 1;
-    std::vector<uint8_t> mem;
+    SnapBuf mem;
     std::vector<uint64_t> bits;
     // Mode clairsemé : adresses + valeurs compactées.
     std::vector<uint64_t> addrs;
@@ -91,6 +96,10 @@ public:
     bool cancelled() const { return cancel_; }
     size_t bytesScanned() const { return doneBytes_; }
 
+    // Volume des instantanés conservés (résultats + annulation), et part placée sur disque.
+    uint64_t snapshotBytes() const;
+    uint64_t snapshotBytesOnDisk() const;
+
 private:
     Process& proc_;
     std::vector<ResultBlock> blocks_, undo_;
@@ -101,6 +110,7 @@ private:
     size_t valueSize_ = 4;
     std::atomic<uint64_t> doneBytes_{0}, totalBytes_{1};
     std::atomic<bool> cancel_{false};
+    std::atomic<bool> outOfMemory_{false};
 };
 
 // Exécute fn(i) pour i dans [0, n) sur tous les cœurs.

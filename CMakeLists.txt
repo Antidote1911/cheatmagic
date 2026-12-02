@@ -29,6 +29,7 @@ add_library(cmcore STATIC
     src/core/process_win.cpp
     src/core/expression.cpp
     src/core/scanner.cpp
+    src/core/snapbuf.cpp
     src/core/pointerscan.cpp
     src/core/script.cpp
     src/core/trainer.cpp

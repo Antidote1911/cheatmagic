@@ -311,26 +311,27 @@ inline void pushHit(ResultBlock& out, uint64_t addr, const uint8_t* v, size_t vs
 }
 
 template <class T>
-void firstChunk(const Process& proc, const Chunk& c, const Matcher& m, uint32_t step, ResultBlock& out,
-                std::vector<uint8_t>& buf)
+bool firstChunk(const Process& proc, const Chunk& c, const Matcher& m, uint32_t step, ResultBlock& out,
+                std::vector<uint8_t>& buf, bool onDisk)
 {
     const size_t vs = m.size;
     buf.resize(c.size + vs - 1);
     size_t got = proc.read(c.base, buf.data(), buf.size());
-    if (got < vs) return;
+    if (got < vs) return true;
     const size_t lastOff = std::min<size_t>(c.size, got - vs + 1);
     const uint8_t* data = buf.data();
 
     if (m.scan == ScanType::Unknown) {
+        if (!out.mem.allocate(got, onDisk)) return false;
+        std::memcpy(out.mem.data(), buf.data(), got);
         out.dense = true;
         out.base = c.base;
         out.step = step;
-        out.mem.assign(buf.begin(), buf.begin() + static_cast<ptrdiff_t>(got));
         size_t slots = (lastOff + step - 1) / step;
         out.bits.assign((slots + 63) / 64, ~0ull);
         if (slots % 64) out.bits.back() = (1ull << (slots % 64)) - 1;
         out.count = slots;
-        return;
+        return true;
     }
     if constexpr (std::is_void_v<T>) {
         // Accélération memchr sur le premier octet fixe.
@@ -359,17 +360,19 @@ void firstChunk(const Process& proc, const Chunk& c, const Matcher& m, uint32_t 
         for (size_t off = 0; off < lastOff; off += step)
             if (testFirst<T>(m, ld<T>(data + off))) pushHit(out, c.base + off, data + off, vs);
     }
+    return true;
 }
 
-template <class T> void nextDense(const Process& proc, const ResultBlock& b, const Matcher& m, ResultBlock& nb)
+template <class T>
+bool nextDense(const Process& proc, const ResultBlock& b, const Matcher& m, ResultBlock& nb, bool onDisk)
 {
     const size_t vs = m.size;
+    if (!nb.mem.allocate(b.mem.size(), onDisk)) return false;
     nb.dense = true;
     nb.base = b.base;
     nb.step = b.step;
-    nb.mem.resize(b.mem.size());
     size_t got = proc.read(b.base, nb.mem.data(), nb.mem.size());
-    nb.mem.resize(got);
+    nb.mem.shrink(got);
     nb.bits = b.bits;
     size_t cnt = 0;
     for (size_t w = 0; w < nb.bits.size(); ++w) {
@@ -386,7 +389,7 @@ template <class T> void nextDense(const Process& proc, const ResultBlock& b, con
     nb.count = cnt;
     if (cnt == 0) {
         nb = ResultBlock{};
-        return;
+        return true;
     }
     // Peu de survivants : passage en mode clairsemé pour libérer l'instantané.
     if (cnt * (8 + vs) * 4 < nb.mem.size()) {
@@ -404,6 +407,7 @@ template <class T> void nextDense(const Process& proc, const ResultBlock& b, con
         }
         nb = std::move(sp);
     }
+    return true;
 }
 
 template <class T> void nextSparse(const Process& proc, const ResultBlock& b, const Matcher& m, ResultBlock& nb)
@@ -449,6 +453,23 @@ void Scanner::reset()
     scanned_ = false;
 }
 
+uint64_t Scanner::snapshotBytes() const
+{
+    uint64_t n = 0;
+    for (auto* v : {&blocks_, &undo_})
+        for (auto& b : *v) n += b.mem.size();
+    return n;
+}
+
+uint64_t Scanner::snapshotBytesOnDisk() const
+{
+    uint64_t n = 0;
+    for (auto* v : {&blocks_, &undo_})
+        for (auto& b : *v)
+            if (b.mem.onDisk()) n += b.mem.size();
+    return n;
+}
+
 double Scanner::progress() const
 {
     double t = static_cast<double>(totalBytes_.load());
@@ -483,13 +504,19 @@ bool Scanner::firstScan(const ScanParams& p, std::string* err)
     cancel_ = false;
 
     // Ne reprend à la fin que si c'est ce scan qui a mis le jeu en pause.
+    // Gros instantané (valeur inconnue) : sur disque plutôt qu'en RAM.
+    const bool onDisk = m.scan == ScanType::Unknown && total > p.diskThreshold;
+    outOfMemory_ = false;
     const bool paused = p.pauseWhileScanning && !proc_.isSuspended() && proc_.suspend();
     std::vector<ResultBlock> out(chunks.size());
     dispatch(p.type, [&]<class T>() {
         parallelFor(chunks.size(), [&](size_t i) {
             if (cancel_) return;
             thread_local std::vector<uint8_t> buf;
-            firstChunk<T>(proc_, chunks[i], m, step, out[i], buf);
+            if (!firstChunk<T>(proc_, chunks[i], m, step, out[i], buf, onDisk)) {
+                outOfMemory_ = true;
+                cancel_ = true;
+            }
             doneBytes_ += chunks[i].size;
         });
     });
@@ -497,7 +524,7 @@ bool Scanner::firstScan(const ScanParams& p, std::string* err)
 
     if (cancel_) {
         reset();
-        if (err) *err = "Scan annulé.";
+        if (err) *err = outOfMemory_ ? "Mémoire insuffisante pour l'instantané : réduisez la plage ou visez un module." : "Scan annulé.";
         return false;
     }
     count_ = 0;
@@ -540,22 +567,32 @@ bool Scanner::nextScan(const ScanParams& p0, std::string* err)
     cancel_ = false;
 
     // Ne reprend à la fin que si c'est ce scan qui a mis le jeu en pause.
+    uint64_t denseBytes = 0;
+    for (auto& b : blocks_)
+        if (b.dense) denseBytes += b.mem.size();
+    const bool onDisk = denseBytes > p.diskThreshold;
+    outOfMemory_ = false;
     const bool paused = p.pauseWhileScanning && !proc_.isSuspended() && proc_.suspend();
     std::vector<ResultBlock> out(blocks_.size());
     dispatch(type_, [&]<class T>() {
         parallelFor(blocks_.size(), [&](size_t i) {
             if (cancel_) return;
             const auto& b = blocks_[i];
-            if (b.dense)
-                nextDense<T>(proc_, b, m, out[i]);
-            else
+            if (b.dense) {
+                if (!nextDense<T>(proc_, b, m, out[i], onDisk)) {
+                    outOfMemory_ = true;
+                    cancel_ = true;
+                }
+            } else
                 nextSparse<T>(proc_, b, m, out[i]);
             doneBytes_ += b.dense ? b.mem.size() : b.count * valueSize_;
         });
     });
     if (paused) proc_.resume();
     if (cancel_) {
-        if (err) *err = "Scan annulé (résultats précédents conservés).";
+        if (err)
+            *err = outOfMemory_ ? "Mémoire insuffisante pour ce scan (résultats précédents conservés)."
+                                : "Scan annulé (résultats précédents conservés).";
         return false;
     }
     undo_ = std::move(blocks_);
@@ -615,8 +652,7 @@ std::vector<ScanHit> Scanner::results(size_t start, size_t max) const
                 }
                 size_t off = (w * 64 + static_cast<size_t>(bit)) * b.step;
                 if (off + vs > b.mem.size()) continue;
-                out.push_back({b.base + off, std::vector<uint8_t>(b.mem.begin() + static_cast<ptrdiff_t>(off),
-                                                                  b.mem.begin() + static_cast<ptrdiff_t>(off + vs))});
+                out.push_back({b.base + off, std::vector<uint8_t>(b.mem.data() + off, b.mem.data() + off + vs)});
             }
         }
     }

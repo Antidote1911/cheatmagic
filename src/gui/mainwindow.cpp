@@ -611,7 +611,10 @@ void MainWindow::scanFinished()
         statusBar()->showMessage(o.error, 6000);
         if (!o.error.contains(tr("annulé"))) error(o.error);
     } else {
-        statusBar()->showMessage(tr("Scan terminé : %L1 résultat(s).").arg(scanner_->count()), 5000);
+        QString msg = tr("Scan terminé : %L1 résultat(s).").arg(scanner_->count());
+        if (const quint64 disk = scanner_->snapshotBytesOnDisk())
+            msg += tr(" Instantané de %L1 Mio conservé sur disque.").arg(disk >> 20);
+        statusBar()->showMessage(msg, 5000);
     }
     updateScanTypes();
     showResults();

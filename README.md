@@ -35,6 +35,9 @@ exécutable, sans dépendance) qui applique ces cheats par raccourcis clavier.
 
 - Natif **Linux** (y compris les jeux Windows sous Wine / Proton) et Windows, interface en français.
 - Scans multithread sur tous les cœurs, scan limité à un module.
+- Scan « valeur initiale inconnue » des gros jeux : au-delà de 512 Mio, l'instantané de la mémoire
+  est placé dans des fichiers temporaires mappés (`~/.cache/cheatmagic`, ou `CHEATMAGIC_TMPDIR`)
+  au lieu de la RAM ; ils disparaissent seuls, même en cas de plantage.
 - Désactivation automatique sans section `[DISABLE]`, scripts transactionnels.
 - Génération de signature AOB + script NOP en un clic depuis le débogueur ou le désassembleur.
 - Trainers **réellement autonomes** et minuscules (binaire statique, aucune DLL), générables pour
@@ -150,6 +153,7 @@ ctest --test-dir build --output-on-failure
 src/core/      cœur sans Qt, partagé par l'interface et les trainers
   process_*    accès mémoire (process_vm_readv/writev + /proc/pid/mem ; Read/WriteProcessMemory)
   scanner      scanner multithread (blocs denses bitmap / clairsemés, annulation)
+  snapbuf      instantanés en RAM ou en fichier temporaire mappé
   pointerscan  carte des pointeurs + recherche en profondeur
   watcher      points d'arrêt matériels (ptrace / API de débogage Windows)
   script       moteur de scripts de patch + aobScan
