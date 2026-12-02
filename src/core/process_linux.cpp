@@ -1,6 +1,7 @@
 // Implémentation Linux de Process : /proc, process_vm_readv/writev, /proc/pid/mem.
 #ifndef _WIN32
 
+#include "i18n.hpp"
 #include "process_impl.hpp"
 #include "types.hpp"
 
@@ -97,12 +98,12 @@ std::vector<MapLine> readMaps(uint32_t pid)
 
 std::string permissionHint()
 {
-    return "Accès refusé à la mémoire du processus.\n"
+    return T("Accès refusé à la mémoire du processus.\n"
            "Solutions :\n"
            "  • lancer CheatMagic avec sudo ;\n"
            "  • ou donner la capacité : sudo setcap cap_sys_ptrace=eip ./cheatmagic ;\n"
            "  • ou autoriser ptrace : echo 0 | sudo tee /proc/sys/kernel/yama/ptrace_scope ;\n"
-           "  • ou lancer le jeu depuis CheatMagic (menu Processus > Lancer un exécutable).";
+           "  • ou lancer le jeu depuis CheatMagic (menu Processus > Lancer un exécutable).");
 }
 
 std::vector<ProcessInfo> Process::enumerate()
@@ -129,7 +130,7 @@ bool Process::open(uint32_t pid)
     close();
     std::string dir = "/proc/" + std::to_string(pid);
     if (::access(dir.c_str(), F_OK) != 0) {
-        d->setError("Processus introuvable.");
+        d->setError(T("Processus introuvable."));
         return false;
     }
     d->pid = pid;
@@ -226,7 +227,7 @@ bool Process::write(uint64_t address, const void* buffer, size_t size)
         ssize_t r = ::pwrite(d->memfd, buffer, size, static_cast<off_t>(address));
         if (r == static_cast<ssize_t>(size)) return true;
     }
-    d->setError(std::string("Écriture impossible : ") + std::strerror(errno));
+    d->setError(std::string(T("Écriture impossible : ")) + std::strerror(errno));
     return false;
 }
 

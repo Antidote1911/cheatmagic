@@ -1,3 +1,4 @@
+#include "i18n.hpp"
 #include "engine.hpp"
 
 #include "expression.hpp"
@@ -38,17 +39,17 @@ void Engine::tick()
         if (proc_.isOpen()) {
             proc_.close();
             for (auto& s : states_) s = CheatState{};
-            say("Le jeu s'est fermé.");
+            say(T("Le jeu s'est fermé."));
         }
         if (now - lastSearch_ > std::chrono::seconds(1)) {
             lastSearch_ = now;
             if (auto pid = Process::findByName(cfg_.processName)) {
                 if (proc_.open(*pid))
-                    say("Jeu détecté (PID " + std::to_string(*pid) + ").");
+                    say(T("Jeu détecté (PID ") + std::to_string(*pid) + ").");
                 else {
                     std::string err = proc_.lastError();
 #ifndef _WIN32
-                    if (err.rfind("Accès refusé", 0) == 0) err = "Accès refusé à la mémoire du jeu : relancez le trainer avec sudo.";
+                    if (err.rfind(T("Accès refusé"), 0) == 0) err = T("Accès refusé à la mémoire du jeu : relancez le trainer avec sudo.");
 #endif
                     if (message_ != err) say(err);
                 }
@@ -86,7 +87,7 @@ void Engine::trigger(size_t i)
     ++triggerCount_;
     ++revision_;
     if (!proc_.isOpen()) {
-        say("Jeu non détecté : lancez « " + cfg_.processName + " ».");
+        say(T("Jeu non détecté : lancez « ") + cfg_.processName + T(" »."));
         return;
     }
     apply(i);
@@ -101,15 +102,15 @@ void Engine::apply(size_t i)
     case TrainerAction::ToggleScript:
         if (PatchScript::run(proc_, c.script, !st.script.enabled, st.script, &err)) {
             st.active = st.script.enabled;
-            say(c.name + (st.active ? " : activé" : " : désactivé"));
+            say(c.name + (st.active ? T(" : activé") : T(" : désactivé")));
         } else {
-            say(c.name + " : " + err);
+            say(c.name + T(" : ") + err);
         }
         return;
     case TrainerAction::ToggleFreeze:
         if (st.active) {
             st.active = false;
-            say(c.name + " : désactivé");
+            say(c.name + T(" : désactivé"));
             return;
         }
         [[fallthrough]];
@@ -117,16 +118,16 @@ void Engine::apply(size_t i)
         auto bytes = encodeValue(c.type, c.value, c.hex);
         auto addr = evaluateAddress(&proc_, c.address, &err);
         if (!bytes || !addr) {
-            say(c.name + " : " + (addr ? "valeur invalide" : err));
+            say(c.name + T(" : ") + (addr ? T("valeur invalide") : err));
             return;
         }
         proc_.write(*addr, *bytes);
         st.bytes = *bytes;
         if (c.action == TrainerAction::ToggleFreeze) {
             st.active = true;
-            say(c.name + " : activé");
+            say(c.name + T(" : activé"));
         } else {
-            say(c.name + " : valeur définie à " + c.value);
+            say(c.name + T(" : valeur définie à ") + c.value);
         }
         return;
     }
@@ -134,12 +135,12 @@ void Engine::apply(size_t i)
         auto addr = evaluateAddress(&proc_, c.address, &err);
         size_t sz = fixedSize(c.type);
         if (!addr || !sz) {
-            say(c.name + " : " + (addr ? "type non numérique" : err));
+            say(c.name + T(" : ") + (addr ? T("type non numérique") : err));
             return;
         }
         std::vector<uint8_t> cur(sz);
         if (!proc_.readExact(*addr, cur.data(), sz)) {
-            say(c.name + " : lecture impossible");
+            say(c.name + T(" : lecture impossible"));
             return;
         }
         std::vector<uint8_t> out(sz);
@@ -164,7 +165,7 @@ void Engine::apply(size_t i)
             std::memcpy(out.data(), &v, sz);
         }
         proc_.write(*addr, out);
-        say(c.name + " : " + formatValue(c.type, out.data(), sz));
+        say(c.name + T(" : ") + formatValue(c.type, out.data(), sz));
         return;
     }
     }

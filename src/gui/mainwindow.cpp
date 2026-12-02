@@ -1,3 +1,4 @@
+#include "i18n.hpp"
 #include "mainwindow.h"
 
 #include "expression.hpp"
@@ -35,6 +36,9 @@
 #include <QPushButton>
 #include <QScrollBar>
 #include <QSettings>
+#include <QUrl>
+#include <QActionGroup>
+#include <QDesktopServices>
 #include <QSpinBox>
 #include <QSplitter>
 #include <QStatusBar>
@@ -364,6 +368,28 @@ void MainWindow::buildMenus()
     });
 
     auto* help = menuBar()->addMenu(tr("&Aide"));
+    help->addAction(tr("Notice d'utilisation"), QKeySequence::HelpContents, this, [] {
+        const char* lang = cm::language() == cm::Lang::English ? "en" : "fr";
+        QDesktopServices::openUrl(QUrl(QStringLiteral("https://antidote1911.github.io/cheatmagic/?lang=%1").arg(lang)));
+    });
+    auto* langMenu = help->addMenu(tr("Langue"));
+    auto* langGroup = new QActionGroup(this);
+    const QString currentLang = QSettings().value("language", "auto").toString();
+    for (const auto& [code, label] : {std::pair<QString, QString>{"auto", tr("Automatique (système)")},
+                                      {"fr", QStringLiteral("Français")},
+                                      {"en", QStringLiteral("English")}}) {
+        auto* a = langMenu->addAction(label);
+        a->setCheckable(true);
+        a->setChecked(code == currentLang);
+        langGroup->addAction(a);
+        connect(a, &QAction::triggered, this, [this, code] {
+            if (QSettings().value("language", "auto").toString() == code) return;
+            QSettings().setValue("language", code);
+            QMessageBox::information(this, tr("Langue"),
+                                     tr("Le changement de langue sera appliqué au prochain démarrage de CheatMagic."));
+        });
+    }
+    help->addSeparator();
     help->addAction(tr("À propos de CheatMagic"), this, [this] {
         QMessageBox::about(
             this, tr("À propos de CheatMagic"),

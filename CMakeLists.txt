@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(CheatMagic VERSION 0.1.0 LANGUAGES C CXX)
+project(CheatMagic VERSION 0.2.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -23,6 +23,7 @@ endif()
 
 # ---------------------------------------------------------------- cœur (sans Qt)
 add_library(cmcore STATIC
+    src/core/i18n.cpp
     src/core/types.cpp
     src/core/process.cpp
     src/core/process_linux.cpp
@@ -173,7 +174,15 @@ if(CHEATMAGIC_BUILD_GUI)
         add_dependencies(cheatmagic windows-stub)
     endif()
     install(TARGETS cheatmagic RUNTIME DESTINATION bin)
-    install(DIRECTORY ${CMAKE_BINARY_DIR}/stubs/ DESTINATION bin/stubs USE_SOURCE_PERMISSIONS)
+    if(UNIX AND NOT APPLE)
+        # Arborescence d'un paquet : stubs sous lib/, lanceur et icône pour le menu du bureau.
+        install(DIRECTORY ${CMAKE_BINARY_DIR}/stubs/ DESTINATION lib/cheatmagic/stubs USE_SOURCE_PERMISSIONS)
+        install(FILES resources/cheatmagic.desktop DESTINATION share/applications)
+        install(FILES resources/icons/cheatmagic.svg DESTINATION share/icons/hicolor/scalable/apps)
+        install(FILES LICENSE DESTINATION share/licenses/cheatmagic)
+    else()
+        install(DIRECTORY ${CMAKE_BINARY_DIR}/stubs/ DESTINATION bin/stubs USE_SOURCE_PERMISSIONS)
+    endif()
 endif()
 
 # ---------------------------------------------------------------- jeu d'exemple et tests

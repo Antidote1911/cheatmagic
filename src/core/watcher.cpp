@@ -1,3 +1,4 @@
+#include "i18n.hpp"
 #include "watcher.hpp"
 
 #include "process.hpp"
@@ -180,7 +181,7 @@ void Watcher::loop()
         if (::ptrace(PTRACE_SEIZE, tid, nullptr, reinterpret_cast<void*>(PTRACE_O_TRACECLONE)) == 0)
             threads.insert(tid);
     if (threads.empty()) {
-        fail(std::string("ptrace impossible : ") + std::strerror(errno) + "\n\n" + permissionHint());
+        fail(std::string(T("ptrace impossible : ")) + std::strerror(errno) + "\n\n" + permissionHint());
         running_ = false;
         ready_ = true;
         return;
@@ -195,7 +196,7 @@ void Watcher::loop()
             resumeFromStop(tid, st);
         }
     }
-    if (!drOk) fail(std::string("Registres de débogage refusés : ") + std::strerror(errno));
+    if (!drOk) fail(std::string(T("Registres de débogage refusés : ")) + std::strerror(errno));
     ready_ = true;
 
     while (!stop_) {
@@ -290,7 +291,7 @@ void Watcher::loop()
         error_ = e;
     };
     if (!DebugActiveProcess(pid_)) {
-        fail("DebugActiveProcess a échoué (code " + std::to_string(GetLastError()) + ").\n" + permissionHint());
+        fail(T("DebugActiveProcess a échoué (code ") + std::to_string(GetLastError()) + ").\n" + permissionHint());
         running_ = false;
         ready_ = true;
         return;

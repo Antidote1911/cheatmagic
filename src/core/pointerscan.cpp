@@ -1,3 +1,4 @@
+#include "i18n.hpp"
 #include "pointerscan.hpp"
 
 #include "process.hpp"
@@ -182,7 +183,7 @@ std::vector<PointerPath> PointerScanner::scan(Process& proc, const PointerScanPa
         progress = 0.3 * static_cast<double>(++doneChunks) / static_cast<double>(std::max<size_t>(chunks.size(), 1));
     });
     if (cancel) {
-        if (error) *error = "Scan annulé.";
+        if (error) *error = T("Scan annulé.");
         return results;
     }
     std::sort(map.begin(), map.end(), [](const PEntry& a, const PEntry& b) { return a.value < b.value; });

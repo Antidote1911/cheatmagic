@@ -1,3 +1,4 @@
+#include "i18n.hpp"
 #include "expression.hpp"
 
 #include "process.hpp"
@@ -18,7 +19,7 @@ public:
         auto v = expr();
         skip();
         if (v && pos != src.size()) {
-            fail("caractère inattendu '" + std::string(1, src[pos]) + "'");
+            fail(T("caractère inattendu '") + std::string(1, src[pos]) + "'");
             return std::nullopt;
         }
         return v;
@@ -101,7 +102,7 @@ private:
     {
         skip();
         if (pos >= src.size()) {
-            fail("expression incomplète");
+            fail(T("expression incomplète"));
             return std::nullopt;
         }
         char c = src[pos];
@@ -120,11 +121,11 @@ private:
                 return std::nullopt;
             }
             if (!proc || !proc->isOpen()) {
-                fail("aucun processus ouvert pour déréférencer");
+                fail(T("aucun processus ouvert pour déréférencer"));
                 return std::nullopt;
             }
             auto p = proc->readPointer(*v);
-            if (!p) fail("pointeur illisible en " + hexAddress(*v));
+            if (!p) fail(T("pointeur illisible en ") + hexAddress(*v));
             return p;
         }
         if (c == '(') {
@@ -143,7 +144,7 @@ private:
             std::string name(src.substr(start, pos - start));
             if (pos < src.size()) ++pos;
             auto v = lookup(name);
-            if (!v) fail("module ou symbole inconnu : " + name);
+            if (!v) fail(T("module ou symbole inconnu : ") + name);
             return v;
         }
         size_t start = pos;
@@ -156,25 +157,25 @@ private:
                 break;
         }
         if (start == pos) {
-            fail("caractère inattendu '" + std::string(1, c) + "'");
+            fail(T("caractère inattendu '") + std::string(1, c) + "'");
             return std::nullopt;
         }
         std::string tok(src.substr(start, pos - start));
         // Préfixes explicites
         if (tok[0] == '#') {
             auto v = parseInt(tok.substr(1), false);
-            if (!v) fail("nombre décimal invalide : " + tok);
+            if (!v) fail(T("nombre décimal invalide : ") + tok);
             return v ? std::optional<uint64_t>(static_cast<uint64_t>(*v)) : std::nullopt;
         }
         if (tok.size() > 2 && tok[0] == '0' && (tok[1] == 'x' || tok[1] == 'X')) {
             auto v = parseInt(tok, true);
-            if (!v) fail("nombre hexadécimal invalide : " + tok);
+            if (!v) fail(T("nombre hexadécimal invalide : ") + tok);
             return v ? std::optional<uint64_t>(static_cast<uint64_t>(*v)) : std::nullopt;
         }
         // Symbole / module d'abord (un module peut s'appeler "abc"), puis hexadécimal.
         if (auto v = lookup(tok)) return v;
         if (auto v = parseInt(tok, true)) return static_cast<uint64_t>(*v);
-        fail("symbole inconnu : " + tok);
+        fail(T("symbole inconnu : ") + tok);
         return std::nullopt;
     }
 };

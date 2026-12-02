@@ -1,3 +1,4 @@
+#include "i18n.hpp"
 #include "disasm.hpp"
 
 #include "process.hpp"
@@ -171,7 +172,7 @@ std::optional<std::string> makeSignature(const Process& proc, uint64_t address, 
         }
         if (pattern.size() > 64 * 3) break;
     }
-    if (error) *error = "Impossible de trouver une signature unique (code trop répétitif).";
+    if (error) *error = T("Impossible de trouver une signature unique (code trop répétitif).");
     return std::nullopt;
 }
 

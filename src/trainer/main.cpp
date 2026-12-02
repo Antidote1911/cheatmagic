@@ -7,6 +7,7 @@
 //   --console     force l'interface console (Linux)
 //   --mute        démarre sans musique
 
+#include "i18n.hpp"
 #include "console.hpp"
 #include "engine.hpp"
 #include "gui.hpp"
@@ -34,9 +35,13 @@ namespace {
 
 std::atomic<bool> g_quit{false};
 
-const char* const kStubText = "Ceci est le modèle (stub) de trainer de CheatMagic.\n"
+// Fonction et non constante : la langue est choisie au démarrage de main().
+const char* stubText()
+{
+    return T("Ceci est le modèle (stub) de trainer de CheatMagic.\n"
                               "Il ne contient aucun cheat : générez un trainer depuis CheatMagic\n"
-                              "(menu Fichier > Générer un trainer autonome…).";
+                              "(menu Fichier > Générer un trainer autonome…).");
+}
 
 #ifdef _WIN32
 std::wstring widen(const std::string& s)
@@ -66,6 +71,7 @@ void fatal(const char* text) { std::printf("%s\n", text); }
 
 int main(int argc, char** argv)
 {
+    setLanguage(systemLanguage()); // français si la locale est française, anglais sinon
     bool console = false;
     GuiOptions opt;
     for (int i = 1; i < argc; ++i) {
@@ -79,19 +85,19 @@ int main(int argc, char** argv)
 #endif
     auto cfg = loadEmbeddedTrainer(selfPath());
     if (!cfg) {
-        fatal(kStubText);
+        fatal(stubText());
         return 1;
     }
 #ifndef _WIN32
     if (::geteuid() != 0)
-        std::fprintf(stderr, "Astuce : lancez ce trainer avec sudo pour accéder à la mémoire du jeu\n"
-                             "et activer les raccourcis globaux.\n");
+        std::fprintf(stderr, T("Astuce : lancez ce trainer avec sudo pour accéder à la mémoire du jeu\n"
+                             "et activer les raccourcis globaux.\n"));
 #endif
     Engine engine(std::move(*cfg));
     bool shown = !console && runGui(engine, g_quit, opt);
 #ifdef _WIN32
     if (!shown) {
-        fatal("Impossible d'ouvrir la fenêtre du trainer.");
+        fatal(T("Impossible d'ouvrir la fenêtre du trainer."));
         return 1;
     }
 #else

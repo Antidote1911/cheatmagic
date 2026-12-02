@@ -1,3 +1,4 @@
+#include "i18n.hpp"
 #include "script.hpp"
 
 #include "process.hpp"
@@ -206,7 +207,7 @@ bool buildPlan(Process& proc, const std::string& script, bool enable, const Scri
             } else if (cmd == "aobscanmodule") {
                 if (args.size() != 3) return err(ln, "aobscanmodule(nom, module, motif)");
                 auto m = proc.findModule(args[1]);
-                if (!m) return err(ln, "module introuvable : " + args[1]);
+                if (!m) return err(ln, T("module introuvable : ") + args[1]);
                 s = m->base;
                 e = m->end();
                 pattern = args[2];
@@ -215,9 +216,9 @@ bool buildPlan(Process& proc, const std::string& script, bool enable, const Scri
                 if (!eval(ln, args[1], s) || !eval(ln, args[2], e)) return false;
                 pattern = args[3];
             }
-            if (!parsePattern(pattern)) return err(ln, "motif invalide : " + pattern);
+            if (!parsePattern(pattern)) return err(ln, T("motif invalide : ") + pattern);
             auto hits = aobScan(proc, pattern, s, e, 1);
-            if (hits.empty()) return err(ln, "motif introuvable : " + pattern + " (jeu mis à jour ou script déjà actif ?)");
+            if (hits.empty()) return err(ln, T("motif introuvable : ") + pattern + T(" (jeu mis à jour ou script déjà actif ?)"));
             plan.symbols[toLower(args[0])] = hits[0];
         } else if (cmd == "registersymbol") {
             for (auto& a : args) plan.registerSyms.push_back(a);
@@ -226,12 +227,12 @@ bool buildPlan(Process& proc, const std::string& script, bool enable, const Scri
         } else if (cmd == "label" || cmd == "fullaccess" || cmd == "globalalloc" || cmd == "dealloc") {
             // sans effet ici
         } else if (cmd == "alloc") {
-            return err(ln, "alloc() n'est pas encore supporté (injection de code prévue avec l'assembleur)");
+            return err(ln, T("alloc() n'est pas encore supporté (injection de code prévue avec l'assembleur)"));
         } else if (cmd == "db") {
             auto p = parsePattern(rest);
-            if (!p) return err(ln, "octets invalides : " + rest);
+            if (!p) return err(ln, T("octets invalides : ") + rest);
             for (auto m : p->mask)
-                if (m != 0xFF) return err(ln, "pas de joker dans db");
+                if (m != 0xFF) return err(ln, T("pas de joker dans db"));
             if (!emit(ln, p->bytes)) return false;
         } else if (cmd == "dw" || cmd == "dd" || cmd == "dq") {
             size_t size = cmd == "dw" ? 2 : cmd == "dd" ? 4 : 8;
@@ -260,7 +261,7 @@ bool buildPlan(Process& proc, const std::string& script, bool enable, const Scri
             size_t count = 1;
             if (!rest.empty()) {
                 auto c = parseInt(rest, true);
-                if (!c || *c <= 0 || *c > 4096) return err(ln, "nombre de NOP invalide");
+                if (!c || *c <= 0 || *c > 4096) return err(ln, T("nombre de NOP invalide"));
                 count = static_cast<size_t>(*c);
             }
             if (!emit(ln, std::vector<uint8_t>(count, 0x90))) return false;
@@ -269,11 +270,11 @@ bool buildPlan(Process& proc, const std::string& script, bool enable, const Scri
             uint64_t a, n;
             if (!eval(ln, args[0], a) || !eval(ln, args[1], n)) return false;
             std::vector<uint8_t> b(static_cast<size_t>(n));
-            if (!proc.readExact(a, b.data(), b.size())) return err(ln, "lecture impossible en " + hexAddress(a));
+            if (!proc.readExact(a, b.data(), b.size())) return err(ln, T("lecture impossible en ") + hexAddress(a));
             if (!emit(ln, b)) return false;
         } else {
-            return err(ln, "instruction non supportée : « " + line +
-                               " » (l'assembleur x86 n'est pas encore intégré : utilisez db/nop/dd)");
+            return err(ln, T("instruction non supportée : « ") + line +
+                               T(" » (l'assembleur x86 n'est pas encore intégré : utilisez db/nop/dd)"));
         }
     }
     return true;
@@ -291,7 +292,7 @@ bool PatchScript::check(Process& proc, const std::string& script, std::string* e
 bool PatchScript::run(Process& proc, const std::string& script, bool enable, ScriptState& state, std::string* error)
 {
     if (!proc.isOpen()) {
-        if (error) *error = "Aucun processus ouvert.";
+        if (error) *error = T("Aucun processus ouvert.");
         return false;
     }
     Plan plan;
@@ -302,7 +303,7 @@ bool PatchScript::run(Process& proc, const std::string& script, bool enable, Scr
         for (auto& w : plan.writes) {
             std::vector<uint8_t> orig(w.bytes.size());
             if (!proc.readExact(w.address, orig.data(), orig.size())) {
-                if (error) *error = "Adresse illisible : " + hexAddress(w.address);
+                if (error) *error = T("Adresse illisible : ") + hexAddress(w.address);
                 return false;
             }
             backup.emplace_back(w.address, std::move(orig));
@@ -311,7 +312,7 @@ bool PatchScript::run(Process& proc, const std::string& script, bool enable, Scr
             if (!proc.write(plan.writes[i].address, plan.writes[i].bytes)) {
                 // Annule les écritures déjà faites.
                 for (size_t k = i; k-- > 0;) proc.write(backup[k].first, backup[k].second);
-                if (error) *error = "Écriture impossible en " + hexAddress(plan.writes[i].address);
+                if (error) *error = T("Écriture impossible en ") + hexAddress(plan.writes[i].address);
                 return false;
             }
         }
@@ -323,7 +324,7 @@ bool PatchScript::run(Process& proc, const std::string& script, bool enable, Scr
         } else {
             for (auto& w : plan.writes)
                 if (!proc.write(w.address, w.bytes)) {
-                    if (error) *error = "Écriture impossible en " + hexAddress(w.address);
+                    if (error) *error = T("Écriture impossible en ") + hexAddress(w.address);
                     return false;
                 }
         }

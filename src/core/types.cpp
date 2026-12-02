@@ -1,3 +1,4 @@
+#include "i18n.hpp"
 #include "types.hpp"
 
 #include <algorithm>
@@ -39,15 +40,15 @@ const char* valueTypeId(ValueType t)
 const char* valueTypeLabel(ValueType t)
 {
     switch (t) {
-    case ValueType::Byte: return "Octet";
-    case ValueType::Int16: return "2 octets";
-    case ValueType::Int32: return "4 octets";
-    case ValueType::Int64: return "8 octets";
+    case ValueType::Byte: return T("Octet");
+    case ValueType::Int16: return T("2 octets");
+    case ValueType::Int32: return T("4 octets");
+    case ValueType::Int64: return T("8 octets");
     case ValueType::Float: return "Float";
     case ValueType::Double: return "Double";
-    case ValueType::String: return "Texte";
-    case ValueType::String16: return "Texte Unicode";
-    case ValueType::ByteArray: return "Tableau d'octets";
+    case ValueType::String: return T("Texte");
+    case ValueType::String16: return T("Texte Unicode");
+    case ValueType::ByteArray: return T("Tableau d'octets");
     }
     return "?";
 }

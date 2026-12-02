@@ -1,3 +1,4 @@
+#include "i18n.hpp"
 #include "scanner.hpp"
 
 #include "process.hpp"
@@ -15,17 +16,17 @@ namespace cm {
 const char* scanTypeLabel(ScanType t)
 {
     switch (t) {
-    case ScanType::Exact: return "Valeur exacte";
-    case ScanType::Greater: return "Plus grande que…";
-    case ScanType::Less: return "Plus petite que…";
-    case ScanType::Between: return "Entre … et …";
-    case ScanType::Unknown: return "Valeur initiale inconnue";
-    case ScanType::Increased: return "A augmenté";
-    case ScanType::IncreasedBy: return "A augmenté de…";
-    case ScanType::Decreased: return "A diminué";
-    case ScanType::DecreasedBy: return "A diminué de…";
-    case ScanType::Changed: return "A changé";
-    case ScanType::Unchanged: return "N'a pas changé";
+    case ScanType::Exact: return T("Valeur exacte");
+    case ScanType::Greater: return T("Plus grande que…");
+    case ScanType::Less: return T("Plus petite que…");
+    case ScanType::Between: return T("Entre … et …");
+    case ScanType::Unknown: return T("Valeur initiale inconnue");
+    case ScanType::Increased: return T("A augmenté");
+    case ScanType::IncreasedBy: return T("A augmenté de…");
+    case ScanType::Decreased: return T("A diminué");
+    case ScanType::DecreasedBy: return T("A diminué de…");
+    case ScanType::Changed: return T("A changé");
+    case ScanType::Unchanged: return T("N'a pas changé");
     }
     return "?";
 }
@@ -125,15 +126,15 @@ bool buildMatcher(const ScanParams& p, Matcher& m, std::string* err)
             return true;
         };
         if (scanTypeNeedsValue(p.scan) && !parseOne(p.value1, m.i1, m.d1))
-            return fail("Valeur invalide : « " + p.value1 + " »");
+            return fail(T("Valeur invalide : « ") + p.value1 + " »");
         if (scanTypeNeedsTwoValues(p.scan) && !parseOne(p.value2, m.i2, m.d2))
-            return fail("Seconde valeur invalide : « " + p.value2 + " »");
+            return fail(T("Seconde valeur invalide : « ") + p.value2 + " »");
         // Une valeur hors des limites du type serait tronquée et chercherait autre chose.
         if (!isFloating(p.type)) {
             if (scanTypeNeedsValue(p.scan) && !intFitsType(p.type, m.i1))
-                return fail("Valeur hors limites pour ce type : « " + p.value1 + " »");
+                return fail(T("Valeur hors limites pour ce type : « ") + p.value1 + " »");
             if (scanTypeNeedsTwoValues(p.scan) && !intFitsType(p.type, m.i2))
-                return fail("Seconde valeur hors limites pour ce type : « " + p.value2 + " »");
+                return fail(T("Seconde valeur hors limites pour ce type : « ") + p.value2 + " »");
         }
         m.decimals = decimalsOf(p.value1);
         m.tol = m.decimals < 0 ? 0.0 : 0.5 * std::pow(10.0, -m.decimals);
@@ -141,11 +142,11 @@ bool buildMatcher(const ScanParams& p, Matcher& m, std::string* err)
     }
     // Types à motif : texte, texte unicode, tableau d'octets.
     if (p.scan != ScanType::Exact && p.scan != ScanType::Changed && p.scan != ScanType::Unchanged)
-        return fail("Ce type de valeur n'accepte que la recherche exacte.");
+        return fail(T("Ce type de valeur n'accepte que la recherche exacte."));
     std::string v = p.value1;
     if (p.type == ValueType::ByteArray) {
         auto pat = parsePattern(v);
-        if (!pat) return fail("Motif d'octets invalide (ex : 48 8B ?? 05)");
+        if (!pat) return fail(T("Motif d'octets invalide (ex : 48 8B ?? 05)"));
         m.pat = *pat;
         m.caseSensitive = true;
     } else if (p.type == ValueType::String) {
@@ -279,7 +280,7 @@ std::vector<Chunk> buildChunks(const Process& proc, const ScanParams& p, uint32_
     if (!p.module.empty()) {
         auto m = proc.findModule(p.module);
         if (!m) {
-            if (err) *err = "Module introuvable : " + p.module;
+            if (err) *err = T("Module introuvable : ") + p.module;
             return out;
         }
         lo = std::max(lo, m->base);
@@ -479,11 +480,11 @@ double Scanner::progress() const
 bool Scanner::firstScan(const ScanParams& p, std::string* err)
 {
     if (!proc_.isOpen()) {
-        if (err) *err = "Aucun processus ouvert.";
+        if (err) *err = T("Aucun processus ouvert.");
         return false;
     }
     if (!scanTypeIsFirstScan(p.scan)) {
-        if (err) *err = "Type de scan invalide pour un premier scan.";
+        if (err) *err = T("Type de scan invalide pour un premier scan.");
         return false;
     }
     Matcher m;
@@ -524,7 +525,7 @@ bool Scanner::firstScan(const ScanParams& p, std::string* err)
 
     if (cancel_) {
         reset();
-        if (err) *err = outOfMemory_ ? "Mémoire insuffisante pour l'instantané : réduisez la plage ou visez un module." : "Scan annulé.";
+        if (err) *err = outOfMemory_ ? T("Mémoire insuffisante pour l'instantané : réduisez la plage ou visez un module.") : T("Scan annulé.");
         return false;
     }
     count_ = 0;
@@ -545,7 +546,7 @@ bool Scanner::nextScan(const ScanParams& p0, std::string* err)
     ScanParams p = p0;
     p.type = type_;
     if (!scanTypeIsNextScan(p.scan)) {
-        if (err) *err = "Type de scan invalide pour un scan suivant.";
+        if (err) *err = T("Type de scan invalide pour un scan suivant.");
         return false;
     }
     Matcher m;
@@ -557,7 +558,7 @@ bool Scanner::nextScan(const ScanParams& p0, std::string* err)
         return false;
     }
     if (m.size != valueSize_) {
-        if (err) *err = "La nouvelle valeur doit avoir la même longueur que celle du premier scan.";
+        if (err) *err = T("La nouvelle valeur doit avoir la même longueur que celle du premier scan.");
         return false;
     }
     uint64_t total = 0;
@@ -591,8 +592,8 @@ bool Scanner::nextScan(const ScanParams& p0, std::string* err)
     if (paused) proc_.resume();
     if (cancel_) {
         if (err)
-            *err = outOfMemory_ ? "Mémoire insuffisante pour ce scan (résultats précédents conservés)."
-                                : "Scan annulé (résultats précédents conservés).";
+            *err = outOfMemory_ ? T("Mémoire insuffisante pour ce scan (résultats précédents conservés).")
+                                : T("Scan annulé (résultats précédents conservés).");
         return false;
     }
     undo_ = std::move(blocks_);

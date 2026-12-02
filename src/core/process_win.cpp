@@ -1,6 +1,7 @@
 // Implémentation Windows de Process : Toolhelp32, Read/WriteProcessMemory, VirtualQueryEx.
 #ifdef _WIN32
 
+#include "i18n.hpp"
 #include "process_impl.hpp"
 #include "types.hpp"
 
@@ -52,9 +53,9 @@ NtProcFn ntFunc(const char* name)
 
 std::string permissionHint()
 {
-    return "Impossible d'ouvrir le processus.\n"
+    return T("Impossible d'ouvrir le processus.\n"
            "Lancez CheatMagic en tant qu'administrateur (clic droit > Exécuter en tant qu'administrateur).\n"
-           "Certains jeux protégés par un anti-triche bloquent l'accès.";
+           "Certains jeux protégés par un anti-triche bloquent l'accès.");
 }
 
 std::vector<ProcessInfo> Process::enumerate()
@@ -164,7 +165,7 @@ bool Process::write(uint64_t address, const void* buffer, size_t size)
     if (WriteProcessMemory(h, reinterpret_cast<LPVOID>(address), buffer, size, &n) && n == size) return true;
     DWORD old = 0;
     if (!VirtualProtectEx(h, reinterpret_cast<LPVOID>(address), size, PAGE_EXECUTE_READWRITE, &old)) {
-        d->setError("VirtualProtectEx a échoué");
+        d->setError(T("VirtualProtectEx a échoué"));
         return false;
     }
     BOOL ok = WriteProcessMemory(h, reinterpret_cast<LPVOID>(address), buffer, size, &n);

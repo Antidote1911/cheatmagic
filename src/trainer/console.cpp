@@ -1,4 +1,5 @@
 #ifndef _WIN32
+#include "i18n.hpp"
 #include "console.hpp"
 
 #include <chrono>
@@ -23,15 +24,15 @@ void draw(const Engine& eng)
     std::string o;
     o += "\x1b[2J\x1b[H";
     o += std::string(kCyan) + "  ★ " + cfg.title + " ★" + kReset + "\n";
-    o += std::string(kDim) + "  Trainer généré avec CheatMagic" + kReset + "\n\n";
+    o += std::string(kDim) + T("  Trainer généré avec CheatMagic") + kReset + "\n\n";
     if (!cfg.about.empty()) o += "  " + cfg.about + "\n\n";
-    o += "  Jeu : " + std::string(kBold) + cfg.processName + kReset + "  ";
+    o += T("  Jeu : ") + std::string(kBold) + cfg.processName + kReset + "  ";
     if (eng.connected())
-        o += std::string(kGreen) + "[connecté, PID " + std::to_string(eng.pid()) + "]" + kReset;
+        o += std::string(kGreen) + T("[connecté, PID ") + std::to_string(eng.pid()) + "]" + kReset;
     else
-        o += std::string(kYellow) + "[en attente du jeu…]" + kReset;
+        o += std::string(kYellow) + T("[en attente du jeu…]") + kReset;
     o += "\n\n";
-    o += std::string(kBold) + "  Touche        Cheat                                   État" + kReset + "\n";
+    o += std::string(kBold) + T("  Touche        Cheat                                   État") + kReset + "\n";
     o += "  ──────────────────────────────────────────────────────────────\n";
     auto pad = [](std::string s, size_t w) {
         // largeur approximative en tenant compte de l'UTF-8
@@ -53,10 +54,10 @@ void draw(const Engine& eng)
     o += "\n  " + std::string(kYellow) + eng.message() + kReset + "\n\n";
     o += std::string(kDim);
     if (eng.globalHotkeys())
-        o += "  Raccourcis globaux actifs (fonctionnent en jeu). Ctrl+C pour quitter.\n";
+        o += T("  Raccourcis globaux actifs (fonctionnent en jeu). Ctrl+C pour quitter.\n");
     else
-        o += "  Raccourcis actifs quand ce terminal a le focus (lancez avec sudo pour des\n"
-             "  raccourcis globaux). Ctrl+C pour quitter.\n";
+        o += T("  Raccourcis actifs quand ce terminal a le focus (lancez avec sudo pour des\n"
+             "  raccourcis globaux). Ctrl+C pour quitter.\n");
     o += kReset;
     std::fwrite(o.data(), 1, o.size(), stdout);
     std::fflush(stdout);
@@ -81,6 +82,6 @@ void runConsole(Engine& eng, std::atomic<bool>& quit)
         }
         std::this_thread::sleep_for(std::chrono::milliseconds(15));
     }
-    std::printf("%s\nTrainer fermé.\n", kReset);
+    std::printf(T("%s\nTrainer fermé.\n"), kReset);
 }
 #endif

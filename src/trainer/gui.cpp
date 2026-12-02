@@ -1,3 +1,4 @@
+#include "i18n.hpp"
 #include "gui.hpp"
 
 #include "font8x16.hpp"
@@ -11,6 +12,7 @@
 #include <thread>
 
 using cm::HotKey;
+using cm::T;
 
 namespace {
 
@@ -275,9 +277,9 @@ private:
         };
         add(cfg.title);
         add(cfg.about);
-        if (music_.loaded()) add("Musique : " + (music_.title().empty() ? std::string("module sans titre") : music_.title()));
-        add("Cliquez sur un cheat ou utilisez son raccourci en jeu");
-        add("Trainer généré avec CheatMagic");
+        if (music_.loaded()) add(T("Musique : ") + (music_.title().empty() ? std::string(T("module sans titre")) : music_.title()));
+        add(T("Cliquez sur un cheat ou utilisez son raccourci en jeu"));
+        add(T("Trainer généré avec CheatMagic"));
         scrollText_ = s + "   •••   ";
     }
 
@@ -444,9 +446,9 @@ private:
         const uint32_t green = 0x4DF08A, amber = 0xFFC247, red = 0xFF5D6C;
         float pulse = 0.55f + 0.45f * std::sin(ft * 5.f);
         cv_.disc(24, sepY_ + 20, 4, on ? green : amber, on ? 1.f : pulse);
-        cv_.text(36, sepY_ + 12, "Jeu : ", dim);
+        cv_.text(36, sepY_ + 12, T("Jeu : "), dim);
         cv_.text(36 + 48, sepY_ + 12, elide(cfg.processName, 220), white);
-        std::string st = on ? "connecté · PID " + std::to_string(eng_.pid()) : "en attente du jeu…";
+        std::string st = on ? T("connecté · PID ") + std::to_string(eng_.pid()) : T("en attente du jeu…");
         cv_.text(kW - 16 - textWidth(st), sepY_ + 12, st, on ? green : amber);
 
         // Liste des cheats.
@@ -547,10 +549,10 @@ private:
         cv_.fill(0, barY_, kW, cv_.h - barY_, 0x05060C, 0.55f);
         cv_.fill(0, barY_, kW, 1, accent_, 0.25f);
 #ifdef _WIN32
-        const char* hint = "Raccourcis globaux actifs";
+        const char* hint = T("Raccourcis globaux actifs");
 #else
-        const char* hint = eng_.globalHotkeys() ? "Raccourcis globaux actifs"
-                                                : "Raccourcis : fenêtre active (sudo = globaux)";
+        const char* hint = eng_.globalHotkeys() ? T("Raccourcis globaux actifs")
+                                                : T("Raccourcis : fenêtre active (sudo = globaux)");
 #endif
         cv_.text(12, barY_ + 5, hint, dim);
         if (music_.loaded()) {

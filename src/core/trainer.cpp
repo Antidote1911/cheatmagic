@@ -1,3 +1,4 @@
+#include "i18n.hpp"
 #include "trainer.hpp"
 
 #include <cstring>
@@ -61,9 +62,9 @@ struct Reader {
 std::string hotkeyName(HotKey k)
 {
     auto v = static_cast<int>(k);
-    if (k == HotKey::None) return "(aucun)";
+    if (k == HotKey::None) return T("(aucun)");
     if (v >= 1 && v <= 12) return "F" + std::to_string(v);
-    if (v >= 20 && v <= 29) return "Pavé num " + std::to_string(v - 20);
+    if (v >= 20 && v <= 29) return T("Pavé num ") + std::to_string(v - 20);
     if (v >= 40 && v <= 49) return std::to_string(v - 40);
     if (v >= 60 && v <= 85) return std::string(1, static_cast<char>('A' + v - 60));
     return "?";
@@ -82,10 +83,10 @@ std::vector<HotKey> allHotkeys()
 const char* trainerActionLabel(TrainerAction a)
 {
     switch (a) {
-    case TrainerAction::ToggleFreeze: return "Geler / dégeler";
-    case TrainerAction::SetValue: return "Définir la valeur";
+    case TrainerAction::ToggleFreeze: return T("Geler / dégeler");
+    case TrainerAction::SetValue: return T("Définir la valeur");
     case TrainerAction::ToggleScript: return "Activer / désactiver le script";
-    case TrainerAction::AddValue: return "Ajouter la valeur";
+    case TrainerAction::AddValue: return T("Ajouter la valeur");
     }
     return "?";
 }
@@ -186,7 +187,7 @@ bool buildTrainer(const std::string& stubPath, const std::string& outPath, const
 {
     std::ifstream in(fsPath(stubPath), std::ios::binary);
     if (!in) {
-        if (error) *error = "Stub de trainer introuvable : " + stubPath;
+        if (error) *error = T("Stub de trainer introuvable : ") + stubPath;
         return false;
     }
     std::vector<uint8_t> stub((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
@@ -201,7 +202,7 @@ bool buildTrainer(const std::string& stubPath, const std::string& outPath, const
     uint64_t sz = payload.size();
     std::ofstream out(fsPath(outPath), std::ios::binary | std::ios::trunc);
     if (!out) {
-        if (error) *error = "Impossible d'écrire " + outPath;
+        if (error) *error = T("Impossible d'écrire ") + outPath;
         return false;
     }
     out.write(reinterpret_cast<const char*>(stub.data()), static_cast<std::streamsize>(stub.size()));
@@ -210,7 +211,7 @@ bool buildTrainer(const std::string& stubPath, const std::string& outPath, const
     out.write(kMagic, 8);
     out.close();
     if (!out) {
-        if (error) *error = "Erreur d'écriture : " + outPath;
+        if (error) *error = T("Erreur d'écriture : ") + outPath;
         return false;
     }
 #ifndef _WIN32
