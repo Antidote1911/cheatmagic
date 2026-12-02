@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=CheatMagic
+GenericName=Memory editor
+GenericName[fr]=Éditeur de mémoire
+Comment=Memory editor and trainer generator for games
+Comment[fr]=Éditeur de mémoire et générateur de trainers pour les jeux
+Exec=cheatmagic %f
+Icon=cheatmagic
+Terminal=false
+Categories=Game;Utility;Development;
+Keywords=cheat;trainer;memory;scanner;

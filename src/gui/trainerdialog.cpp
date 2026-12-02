@@ -34,7 +34,7 @@ enum Col { ColInclude, ColName, ColAction, ColValue, ColKey };
 QString TrainerDialog::stubDirectory()
 {
     const QString app = QCoreApplication::applicationDirPath();
-    for (const QString& c : {app + "/stubs", app + "/../share/cheatmagic/stubs", app + "/../stubs"})
+    for (const QString& c : {app + "/stubs", app + "/../lib/cheatmagic/stubs", app + "/../share/cheatmagic/stubs", app + "/../stubs"})
         if (QDir(c).exists()) return QDir(c).absolutePath();
     return app + "/stubs";
 }

@@ -86,6 +86,21 @@ valides après un redémarrage du jeu (contrairement aux adresses brutes).
 
 ![Visualiseur mémoire](docs/memory-viewer.png)
 
+## Langue
+
+L'interface existe en **français** et en **anglais** et suit la langue du système. Pour la forcer :
+menu **Aide › Langue**, ou `cheatmagic --lang fr|en|auto`. Les trainers générés s'affichent eux
+aussi dans la langue du système de la personne qui les lance.
+
+Les textes sources sont en français ; l'anglais vient de la table `src/core/i18n_en.inc`
+(`scripts/check_i18n.py` vérifie qu'aucune chaîne de l'interface n'est oubliée).
+
+## Installation
+
+- **Arch Linux / Packarch** : paquet `cheatmagic` du dépôt [myrepo](https://github.com/packarch/myrepo).
+- **Windows et autres Linux** : archives de la page
+  [Releases](https://github.com/Antidote1911/cheatmagic/releases), produites par GitHub Actions.
+
 ## Compilation
 
 Prérequis : CMake ≥ 3.21, compilateur C++20 (GCC 11+, Clang 14+, MSVC 2022 — la musique des
