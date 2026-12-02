@@ -168,6 +168,12 @@ examples/      jeu d'entraînement + table d'exemple
 tests/         test de bout en bout du cœur
 ```
 
+## Licence
+
+CheatMagic est distribué sous licence [MIT](LICENSE). Composants tiers inclus dans le dépôt :
+[libxm](third_party/libxm) (WTFPL v2) et les glyphes de `src/trainer/font8x16.hpp`, dérivés de
+Terminus Font (SIL Open Font License 1.1).
+
 ## Feuille de route
 
 - Assembleur x86 intégré (Keystone) pour les scripts d'injection de code (`alloc`, `jmp`, code cave).
