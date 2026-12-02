@@ -1,0 +1,213 @@
+// Test de bout en bout du cœur sur le jeu d'exemple (lancé comme processus enfant).
+#include "disasm.hpp"
+#include "expression.hpp"
+#include "pointerscan.hpp"
+#include "process.hpp"
+#include "scanner.hpp"
+#include "script.hpp"
+#include "trainer.hpp"
+#include "watcher.hpp"
+
+#include <signal.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+#include <chrono>
+#include <cstdio>
+#include <cstring>
+#include <iostream>
+#include <thread>
+
+using namespace cm;
+
+static int failures = 0;
+#define CHECK(cond)                                                                                                    \
+    do {                                                                                                               \
+        if (cond)                                                                                                      \
+            std::cout << "  OK   " #cond "\n";                                                                         \
+        else {                                                                                                         \
+            std::cout << "  ÉCHEC " #cond "  (ligne " << __LINE__ << ")\n";                                            \
+            ++failures;                                                                                                \
+        }                                                                                                              \
+    } while (0)
+
+static void sleepMs(int ms) { std::this_thread::sleep_for(std::chrono::milliseconds(ms)); }
+
+int main(int argc, char** argv)
+{
+    if (argc < 2) {
+        std::cerr << "usage: core_test <testgame>\n";
+        return 2;
+    }
+    int pipefd[2];
+    if (pipe(pipefd) != 0) return 2;
+    pid_t child = fork();
+    if (child == 0) {
+        dup2(pipefd[1], 1);
+        close(pipefd[0]);
+        execl(argv[1], argv[1], "--fast", nullptr);
+        _exit(127);
+    }
+    close(pipefd[1]);
+    FILE* out = fdopen(pipefd[0], "r");
+    char line[256];
+    uint64_t healthAddr = 0;
+    while (fgets(line, sizeof(line), out)) {
+        if (auto* p = std::strstr(line, "adresse vie : ")) {
+            healthAddr = std::strtoull(p + 14, nullptr, 16);
+            break;
+        }
+    }
+    // Vide la sortie du jeu en tâche de fond.
+    std::thread drain([out] {
+        char b[256];
+        while (fgets(b, sizeof(b), out)) {}
+    });
+    drain.detach();
+
+    std::cout << "== Processus\n";
+    Process proc;
+    CHECK(healthAddr != 0);
+    CHECK(proc.open(static_cast<uint32_t>(child)));
+    CHECK(proc.is64Bit());
+    auto mod = proc.findModule("testgame");
+    CHECK(mod.has_value());
+
+    std::cout << "== Scan exact (vie, int32)\n";
+    Scanner sc(proc);
+    ScanParams p;
+    p.type = ValueType::Int32;
+    auto readHealth = [&] { return proc.readValue<int32_t>(healthAddr).value_or(-1); };
+    p.value1 = std::to_string(readHealth());
+    std::string err;
+    CHECK(sc.firstScan(p, &err));
+    std::cout << "     premier scan : " << sc.count() << " résultats\n";
+    for (int i = 0; i < 15 && sc.count() > 1; ++i) {
+        int before = readHealth();
+        while (readHealth() == before) sleepMs(20);
+        p.value1 = std::to_string(readHealth());
+        sc.nextScan(p, &err);
+        std::cout << "     scan suivant (" << p.value1 << ") : " << sc.count() << " résultats\n";
+    }
+    auto res = sc.results(0, 10);
+    bool found = false;
+    for (auto& h : res) found |= h.address == healthAddr;
+    CHECK(found);
+    CHECK(sc.canUndo());
+
+    std::cout << "== Valeur inconnue + augmenté (mana, float)\n";
+    Scanner sf(proc);
+    ScanParams pf;
+    pf.type = ValueType::Float;
+    pf.scan = ScanType::Unknown;
+    CHECK(sf.firstScan(pf, &err));
+    std::cout << "     inconnu : " << sf.count() << " candidats\n";
+    for (int i = 0; i < 6; ++i) {
+        sleepMs(130);
+        float m = proc.readValue<float>(healthAddr + 4).value_or(0);
+        pf.scan = (m > 1.0f) ? ScanType::Increased : ScanType::Changed;
+        sf.nextScan(pf, &err);
+        pf.scan = ScanType::Unchanged;
+        sf.nextScan(pf, &err);
+        std::cout << "     après itération " << i << " : " << sf.count() << "\n";
+    }
+    found = false;
+    for (auto& h : sf.results(0, 1000)) found |= h.address == healthAddr + 4;
+    CHECK(found);
+
+    std::cout << "== Texte et AOB\n";
+    Scanner ss(proc);
+    ScanParams ps;
+    ps.type = ValueType::String;
+    ps.value1 = "heros";
+    ps.caseSensitive = false;
+    CHECK(ss.firstScan(ps, &err));
+    found = false;
+    for (auto& h : ss.results(0, 100)) found |= h.address == healthAddr - 16;
+    CHECK(found);
+
+    std::cout << "== Scan de pointeurs\n";
+    PointerScanner pscan;
+    PointerScanParams pp;
+    pp.target = healthAddr;
+    pp.maxLevel = 3;
+    pp.maxOffset = 0x100;
+    auto paths = pscan.scan(proc, pp, &err);
+    std::cout << "     " << paths.size() << " chemins, carte de " << pscan.mapSize << " pointeurs\n";
+    CHECK(!paths.empty());
+    bool good = false;
+    for (auto& path : paths) {
+        if (path.module.find("testgame") == std::string::npos) continue;
+        auto a = PointerScanner::resolve(proc, path);
+        auto e = evaluateAddress(&proc, path.toExpression(), &err);
+        if (a && *a == healthAddr && e && *e == healthAddr) {
+            std::cout << "     " << path.toString() << "   =>   " << path.toExpression() << "\n";
+            good = true;
+            break;
+        }
+    }
+    CHECK(good);
+
+    std::cout << "== Débogueur : qu'est-ce qui écrit la vie ?\n";
+    Watcher w;
+    CHECK(w.start(proc.pid(), healthAddr, 4, WatchKind::Write, &err));
+    if (!err.empty()) std::cout << "     " << err << "\n";
+    sleepMs(800);
+    w.stop();
+    auto hits = w.hits();
+    CHECK(!hits.empty());
+    uint64_t writer = 0;
+    for (auto& h : hits) {
+        auto prev = previousInstruction(proc, h.ip);
+        std::cout << "     " << proc.describeAddress(h.ip) << " x" << h.count << "  "
+                  << (prev ? prev->text() + " @ " + proc.describeAddress(prev->address) : "?") << "\n";
+        if (prev && prev->mnemonic.rfind("sub", 0) == 0) writer = prev->address;
+        if (!writer && prev) writer = prev->address;
+    }
+    CHECK(writer != 0);
+    // Le jeu tourne toujours après détachement ?
+    int h1 = readHealth();
+    sleepMs(700);
+    CHECK(readHealth() != h1);
+
+    std::cout << "== Script : NOP de l'instruction d'écriture\n";
+    std::string sig, modName;
+    auto signature = makeSignature(proc, writer, &modName, &err);
+    CHECK(signature.has_value());
+    auto ins = disassembleOne(proc, writer);
+    if (signature && ins) {
+        std::cout << "     signature : " << *signature << " (" << modName << ")\n";
+        std::string script = "[ENABLE]\naobscanmodule(DMG, " + modName + ", " + *signature +
+                             ")\nregistersymbol(DMG)\nDMG:\n  nop " + std::to_string(ins->bytes.size()) +
+                             "\n[DISABLE]\nunregistersymbol(DMG)\n";
+        ScriptState st;
+        CHECK(PatchScript::run(proc, script, true, st, &err));
+        if (!err.empty()) std::cout << "     " << err << "\n";
+        CHECK(proc.symbol("DMG").has_value());
+        int before = readHealth();
+        sleepMs(800);
+        CHECK(readHealth() == before);
+        CHECK(PatchScript::run(proc, script, false, st, &err));
+        sleepMs(800);
+        CHECK(readHealth() != before);
+    }
+
+    std::cout << "== Trainer (sérialisation)\n";
+    TrainerConfig tc;
+    tc.title = "Test";
+    tc.processName = "testgame";
+    tc.cheats.push_back({"Vie", HotKey::F1, TrainerAction::ToggleFreeze, "[[testgame+10]+28]+10", ValueType::Int32,
+                         "999", false, ""});
+    auto back = deserializeTrainer(serializeTrainer(tc));
+    CHECK(back && back->cheats.size() == 1 && back->cheats[0].address == tc.cheats[0].address);
+
+    std::cout << "== Écriture\n";
+    int32_t v = 4242;
+    CHECK(proc.write(healthAddr, &v, 4));
+    CHECK(readHealth() == 4242 || readHealth() == 4242 - 7);
+
+    kill(child, SIGKILL);
+    waitpid(child, nullptr, 0);
+    std::cout << (failures ? "\nÉCHECS : " + std::to_string(failures) + "\n" : "\nTous les tests sont passés.\n");
+    return failures ? 1 : 0;
+}

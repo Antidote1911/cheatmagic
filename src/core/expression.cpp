@@ -1,0 +1,193 @@
+#include "expression.hpp"
+
+#include "process.hpp"
+#include "types.hpp"
+
+#include <cctype>
+
+namespace cm {
+
+namespace {
+
+class Parser {
+public:
+    Parser(const Process* p, std::string_view s, const SymbolMap* extra) : proc(p), src(s), extra(extra) {}
+
+    std::optional<uint64_t> parse()
+    {
+        auto v = expr();
+        skip();
+        if (v && pos != src.size()) {
+            fail("caractère inattendu '" + std::string(1, src[pos]) + "'");
+            return std::nullopt;
+        }
+        return v;
+    }
+    std::string error;
+
+private:
+    const Process* proc;
+    std::string_view src;
+    const SymbolMap* extra;
+    size_t pos = 0;
+
+    void fail(const std::string& e)
+    {
+        if (error.empty()) error = e;
+    }
+    void skip()
+    {
+        while (pos < src.size() && std::isspace(static_cast<unsigned char>(src[pos]))) ++pos;
+    }
+    bool eat(char c)
+    {
+        skip();
+        if (pos < src.size() && src[pos] == c) {
+            ++pos;
+            return true;
+        }
+        return false;
+    }
+
+    std::optional<uint64_t> expr()
+    {
+        auto v = term();
+        if (!v) return v;
+        uint64_t acc = *v;
+        for (;;) {
+            if (eat('+')) {
+                auto r = term();
+                if (!r) return r;
+                acc += *r;
+            } else if (eat('-')) {
+                auto r = term();
+                if (!r) return r;
+                acc -= *r;
+            } else {
+                break;
+            }
+        }
+        return acc;
+    }
+
+    std::optional<uint64_t> term()
+    {
+        auto v = factor();
+        if (!v) return v;
+        uint64_t acc = *v;
+        while (eat('*')) {
+            auto r = factor();
+            if (!r) return r;
+            acc *= *r;
+        }
+        return acc;
+    }
+
+    std::optional<uint64_t> lookup(const std::string& name)
+    {
+        std::string low = toLower(name);
+        if (extra) {
+            auto it = extra->find(low);
+            if (it != extra->end()) return it->second;
+        }
+        if (proc) {
+            if (auto s = proc->symbol(low)) return s;
+            if (auto m = proc->findModule(name)) return m->base;
+        }
+        return std::nullopt;
+    }
+
+    std::optional<uint64_t> factor()
+    {
+        skip();
+        if (pos >= src.size()) {
+            fail("expression incomplète");
+            return std::nullopt;
+        }
+        char c = src[pos];
+        if (c == '-') {
+            ++pos;
+            auto v = factor();
+            if (!v) return v;
+            return 0 - *v;
+        }
+        if (c == '[') {
+            ++pos;
+            auto v = expr();
+            if (!v) return v;
+            if (!eat(']')) {
+                fail("']' manquant");
+                return std::nullopt;
+            }
+            if (!proc || !proc->isOpen()) {
+                fail("aucun processus ouvert pour déréférencer");
+                return std::nullopt;
+            }
+            auto p = proc->readPointer(*v);
+            if (!p) fail("pointeur illisible en " + hexAddress(*v));
+            return p;
+        }
+        if (c == '(') {
+            ++pos;
+            auto v = expr();
+            if (!eat(')')) {
+                fail("')' manquant");
+                return std::nullopt;
+            }
+            return v;
+        }
+        if (c == '"' || c == '\'') {
+            ++pos;
+            size_t start = pos;
+            while (pos < src.size() && src[pos] != c) ++pos;
+            std::string name(src.substr(start, pos - start));
+            if (pos < src.size()) ++pos;
+            auto v = lookup(name);
+            if (!v) fail("module ou symbole inconnu : " + name);
+            return v;
+        }
+        size_t start = pos;
+        while (pos < src.size()) {
+            char ch = src[pos];
+            if (std::isalnum(static_cast<unsigned char>(ch)) || ch == '_' || ch == '.' || ch == '#' || ch == '$' ||
+                ch == '@' || ch == '!')
+                ++pos;
+            else
+                break;
+        }
+        if (start == pos) {
+            fail("caractère inattendu '" + std::string(1, c) + "'");
+            return std::nullopt;
+        }
+        std::string tok(src.substr(start, pos - start));
+        // Préfixes explicites
+        if (tok[0] == '#') {
+            auto v = parseInt(tok.substr(1), false);
+            if (!v) fail("nombre décimal invalide : " + tok);
+            return v ? std::optional<uint64_t>(static_cast<uint64_t>(*v)) : std::nullopt;
+        }
+        if (tok.size() > 2 && tok[0] == '0' && (tok[1] == 'x' || tok[1] == 'X')) {
+            auto v = parseInt(tok, true);
+            if (!v) fail("nombre hexadécimal invalide : " + tok);
+            return v ? std::optional<uint64_t>(static_cast<uint64_t>(*v)) : std::nullopt;
+        }
+        // Symbole / module d'abord (un module peut s'appeler "abc"), puis hexadécimal.
+        if (auto v = lookup(tok)) return v;
+        if (auto v = parseInt(tok, true)) return static_cast<uint64_t>(*v);
+        fail("symbole inconnu : " + tok);
+        return std::nullopt;
+    }
+};
+
+} // namespace
+
+std::optional<uint64_t> evaluateAddress(const Process* proc, std::string_view expr, std::string* error,
+                                        const SymbolMap* extra)
+{
+    Parser p(proc, expr, extra);
+    auto v = p.parse();
+    if (!v && error) *error = p.error.empty() ? "expression invalide" : p.error;
+    return v;
+}
+
+} // namespace cm

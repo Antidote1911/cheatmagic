@@ -1,0 +1,146 @@
+cmake_minimum_required(VERSION 3.21)
+project(CheatMagic VERSION 0.1.0 LANGUAGES CXX)
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
+    set(CMAKE_BUILD_TYPE Release CACHE STRING "" FORCE)
+endif()
+
+option(CHEATMAGIC_BUILD_GUI "Construire l'interface Qt6" ON)
+option(CHEATMAGIC_BUILD_TESTS "Construire les tests et le jeu d'exemple" ON)
+option(CHEATMAGIC_WINDOWS_STUB "Sous Linux : compiler aussi le stub de trainer Windows avec MinGW" ON)
+
+find_package(Threads REQUIRED)
+
+if(WIN32)
+    set(CM_STUB_NAME trainer-stub-windows)
+else()
+    set(CM_STUB_NAME trainer-stub-linux)
+endif()
+
+# ---------------------------------------------------------------- cœur (sans Qt)
+add_library(cmcore STATIC
+    src/core/types.cpp
+    src/core/process.cpp
+    src/core/process_linux.cpp
+    src/core/process_win.cpp
+    src/core/expression.cpp
+    src/core/scanner.cpp
+    src/core/pointerscan.cpp
+    src/core/script.cpp
+    src/core/trainer.cpp
+    src/core/watcher.cpp
+)
+target_include_directories(cmcore PUBLIC src/core)
+target_link_libraries(cmcore PUBLIC Threads::Threads)
+if(MSVC)
+    target_compile_options(cmcore PRIVATE /W4 /utf-8)
+    target_compile_definitions(cmcore PUBLIC NOMINMAX _CRT_SECURE_NO_WARNINGS)
+else()
+    target_compile_options(cmcore PRIVATE -Wall -Wextra)
+endif()
+
+# ---------------------------------------------------------------- désassembleur (Capstone optionnel)
+add_library(cmdisasm STATIC src/core/disasm.cpp)
+target_link_libraries(cmdisasm PUBLIC cmcore)
+find_package(capstone CONFIG QUIET)
+if(TARGET capstone::capstone)
+    target_link_libraries(cmdisasm PUBLIC capstone::capstone)
+    target_compile_definitions(cmdisasm PRIVATE CM_HAVE_CAPSTONE)
+    message(STATUS "Capstone : trouvé (cmake)")
+else()
+    find_package(PkgConfig QUIET)
+    if(PkgConfig_FOUND AND NOT CMAKE_CROSSCOMPILING)
+        pkg_check_modules(CAPSTONE IMPORTED_TARGET capstone)
+    endif()
+    if(CAPSTONE_FOUND)
+        target_link_libraries(cmdisasm PUBLIC PkgConfig::CAPSTONE)
+        target_compile_definitions(cmdisasm PRIVATE CM_HAVE_CAPSTONE)
+        message(STATUS "Capstone : trouvé (pkg-config)")
+    else()
+        message(WARNING "Capstone introuvable : le désassembleur sera désactivé.")
+    endif()
+endif()
+
+# ---------------------------------------------------------------- stub de trainer autonome
+add_executable(trainer-stub src/trainer/main.cpp src/trainer/hotkeys.cpp)
+target_include_directories(trainer-stub PRIVATE src/trainer)
+target_link_libraries(trainer-stub PRIVATE cmcore)
+set_target_properties(trainer-stub PROPERTIES
+    OUTPUT_NAME ${CM_STUB_NAME}
+    RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/stubs)
+if(MSVC)
+    set_property(TARGET trainer-stub PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded")
+    target_compile_options(trainer-stub PRIVATE /utf-8)
+else()
+    # Binaire entièrement statique : aucune dépendance sur la machine du joueur.
+    target_link_options(trainer-stub PRIVATE -static -s)
+endif()
+
+# Stub Windows compilé depuis Linux avec MinGW (pour générer des trainers .exe).
+if(CHEATMAGIC_WINDOWS_STUB AND UNIX AND NOT CMAKE_CROSSCOMPILING)
+    find_program(MINGW_CXX x86_64-w64-mingw32-g++)
+    if(MINGW_CXX)
+        include(ExternalProject)
+        ExternalProject_Add(windows-stub
+            SOURCE_DIR ${CMAKE_SOURCE_DIR}
+            BINARY_DIR ${CMAKE_BINARY_DIR}/windows-stub
+            CMAKE_ARGS
+                -DCMAKE_TOOLCHAIN_FILE=${CMAKE_SOURCE_DIR}/cmake/mingw-w64.cmake
+                -DCMAKE_BUILD_TYPE=Release
+                -DCHEATMAGIC_BUILD_GUI=OFF
+                -DCHEATMAGIC_BUILD_TESTS=OFF
+                -DCHEATMAGIC_WINDOWS_STUB=OFF
+            BUILD_COMMAND ${CMAKE_COMMAND} --build <BINARY_DIR> --target trainer-stub
+            INSTALL_COMMAND ${CMAKE_COMMAND} -E copy
+                <BINARY_DIR>/stubs/trainer-stub-windows.exe ${CMAKE_BINARY_DIR}/stubs/trainer-stub-windows.exe
+            BUILD_ALWAYS ON)
+        message(STATUS "MinGW trouvé : le stub Windows sera aussi construit")
+    endif()
+endif()
+
+# ---------------------------------------------------------------- interface Qt6
+if(CHEATMAGIC_BUILD_GUI)
+    find_package(Qt6 REQUIRED COMPONENTS Widgets Concurrent)
+    qt_standard_project_setup()
+    qt_add_executable(cheatmagic WIN32
+        src/gui/main.cpp
+        src/gui/mainwindow.cpp src/gui/mainwindow.h
+        src/gui/processdialog.cpp src/gui/processdialog.h
+        src/gui/cheattable.cpp src/gui/cheattable.h
+        src/gui/scanresultsmodel.cpp src/gui/scanresultsmodel.h
+        src/gui/memoryviewer.cpp src/gui/memoryviewer.h
+        src/gui/pointerscandialog.cpp src/gui/pointerscandialog.h
+        src/gui/trainerdialog.cpp src/gui/trainerdialog.h
+        src/gui/scripteditor.cpp src/gui/scripteditor.h
+        src/gui/watchdialog.cpp src/gui/watchdialog.h
+        src/gui/style.cpp src/gui/style.h
+        resources/cheatmagic.qrc
+    )
+    target_include_directories(cheatmagic PRIVATE src/gui)
+    target_link_libraries(cheatmagic PRIVATE Qt6::Widgets Qt6::Concurrent cmcore cmdisasm)
+    target_compile_definitions(cheatmagic PRIVATE CHEATMAGIC_VERSION="${PROJECT_VERSION}")
+    if(MSVC)
+        target_compile_options(cheatmagic PRIVATE /utf-8)
+    endif()
+    add_dependencies(cheatmagic trainer-stub)
+    if(TARGET windows-stub)
+        add_dependencies(cheatmagic windows-stub)
+    endif()
+    install(TARGETS cheatmagic RUNTIME DESTINATION bin)
+    install(DIRECTORY ${CMAKE_BINARY_DIR}/stubs/ DESTINATION bin/stubs USE_SOURCE_PERMISSIONS)
+endif()
+
+# ---------------------------------------------------------------- jeu d'exemple et tests
+if(CHEATMAGIC_BUILD_TESTS)
+    add_executable(testgame examples/testgame.cpp)
+    if(NOT WIN32)
+        add_executable(core_test tests/core_test.cpp)
+        target_link_libraries(core_test PRIVATE cmcore cmdisasm)
+        enable_testing()
+        add_test(NAME core COMMAND core_test $<TARGET_FILE:testgame>)
+    endif()
+endif()
