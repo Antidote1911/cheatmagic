@@ -2,6 +2,7 @@
 //
 // Un trainer = binaire "stub" (pré-compilé, sans dépendance) + configuration ajoutée à la fin :
 //   [stub][charge utile][taille u64][magie "CMTRAIN1"]
+// La charge utile v2 ajoute la couleur d'accent et un module de musique ; la v1 reste lisible.
 #pragma once
 
 #include "types.hpp"
@@ -47,7 +48,13 @@ struct TrainerConfig {
     std::string processName;
     std::string about;
     std::vector<TrainerCheat> cheats;
+    // Interface graphique du trainer (format v2).
+    uint32_t accent = 0x35E0FF;  // couleur d'accent 0xRRGGBB
+    std::vector<uint8_t> music;  // module tracker (.xm / .mod / .s3m) joué en boucle, vide = silence
 };
+
+// Taille maximale du module embarqué.
+constexpr size_t kMaxTrainerMusic = 32u << 20;
 
 std::vector<uint8_t> serializeTrainer(const TrainerConfig& cfg);
 std::optional<TrainerConfig> deserializeTrainer(const std::vector<uint8_t>& data);

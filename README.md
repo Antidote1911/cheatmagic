@@ -47,20 +47,26 @@ Menu **Fichier › Générer un trainer autonome…** (Ctrl+T) : choisissez les 
 numérique, lettres) et la plateforme cible.
 
 Le trainer est un *stub* précompilé (aucune dépendance) auquel CheatMagic ajoute la configuration.
-Au lancement il attend le jeu, s'y attache, et applique les cheats par raccourcis **globaux**.
+Au lancement il attend le jeu, s'y attache, et applique les cheats par raccourcis **globaux** ou d'un
+clic sur la ligne.
 
-```text
-  ★ Trainer TestGame ★
-  Jeu : testgame  [connecté, PID 416113]
+![Trainer](docs/trainer.png)
 
-  Touche        Cheat                                   État
-  ──────────────────────────────────────────────────────────────
-  F1            Vie infinie                             [ ON ]
-  F2            +1000 or                                (action)
-```
+L'interface est une fenêtre dans l'esprit des *keygens* d'autrefois : starfield, barres « copper »,
+scroller sinusoïdal (titre + texte « À propos ») et oscilloscope de la musique.
 
+- **Musique** : choisissez un module tracker **`.xm`** (ou `.mod` / `.s3m`) dans le dialogue ; il est
+  embarqué dans l'exécutable et joué en boucle par [libxm](third_party/libxm). Bouton `♪` pour
+  couper le son, option `--mute` pour démarrer en silence. Aucun module n'est fourni : utilisez une
+  musique dont vous avez les droits (voir par exemple [The Mod Archive](https://modarchive.org/)).
+- **Couleur d'accent** au choix.
+- **Toujours sans dépendance** : le rendu est logiciel. Sous Windows le stub n'utilise que
+  GDI + waveOut ; sous Linux il parle le protocole X11 directement sur le socket (XWayland
+  compris) et envoie le son à `pacat`, `pw-cat` ou `aplay` s'ils sont présents. Le binaire Linux
+  reste 100 % statique.
 - **Linux** : `sudo ./mon_trainer` (accès mémoire + raccourcis globaux via `/dev/input`). Sans root,
-  les raccourcis fonctionnent quand le terminal a le focus.
+  les raccourcis fonctionnent quand la fenêtre a le focus. Sans serveur d'affichage, ou avec
+  `--console`, le trainer bascule sur l'ancienne interface texte.
 - **Windows** : double-clic (en administrateur si le jeu l'exige).
 
 Astuce : utilisez des **pointeurs statiques** ou des **scripts AOB** dans vos trainers, ils restent
@@ -70,7 +76,8 @@ valides après un redémarrage du jeu (contrairement aux adresses brutes).
 
 ## Compilation
 
-Prérequis : CMake ≥ 3.21, compilateur C++20 (GCC 11+, Clang 14+, MSVC 2022), Qt 6 (Widgets,
+Prérequis : CMake ≥ 3.21, compilateur C++20 (GCC 11+, Clang 14+, MSVC 2022 — la musique des
+trainers demande un compilateur C23 GNU/Clang : GCC 14+ ou MinGW-w64 récent), Qt 6 (Widgets,
 Concurrent). Optionnel : [Capstone](https://www.capstone-engine.org/) (désassembleur), MinGW-w64
 (pour produire aussi le stub Windows depuis Linux).
 
@@ -145,7 +152,13 @@ src/core/      cœur sans Qt, partagé par l'interface et les trainers
   disasm       désassembleur (Capstone) + signatures AOB
   trainer      format des trainers (stub + charge utile + magie "CMTRAIN1")
 src/gui/       interface Qt 6
-src/trainer/   stub de trainer autonome (console, raccourcis globaux)
+src/trainer/   stub de trainer autonome
+  engine       logique (recherche du jeu, raccourcis, gels, scripts)
+  gui          interface « keygen » à rendu logiciel
+  window_*     fenêtre Win32/GDI et X11 brut (sans Xlib)
+  music, audio_*  lecture des modules (libxm) et sortie son
+  console      interface texte de repli (Linux)
+third_party/   libxm (WTFPL)
 examples/      jeu d'entraînement + table d'exemple
 tests/         test de bout en bout du cœur
 ```
@@ -154,5 +167,6 @@ tests/         test de bout en bout du cœur
 
 - Assembleur x86 intégré (Keystone) pour les scripts d'injection de code (`alloc`, `jmp`, code cave).
 - Speedhack, débogueur pas-à-pas complet, dissecteur de structures, scripting Lua.
-- Raccourcis globaux dans l'interface principale, trainer Windows en interface graphique.
+- Raccourcis globaux dans l'interface principale.
+- Trainer : image de fond et icône personnalisées, fenêtre sans bordure, fenêtre Wayland native.
 - Validation sur Windows réel (le code Windows est compilé et vérifié avec MinGW ; tests en cours).

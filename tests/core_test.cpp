@@ -200,6 +200,21 @@ int main(int argc, char** argv)
                          "999", false, ""});
     auto back = deserializeTrainer(serializeTrainer(tc));
     CHECK(back && back->cheats.size() == 1 && back->cheats[0].address == tc.cheats[0].address);
+    tc.accent = 0xFF4FD8;
+    tc.music = {'X', 'M', 0, 1, 2, 255};
+    auto v2 = serializeTrainer(tc);
+    back = deserializeTrainer(v2);
+    CHECK(back && back->accent == 0xFF4FD8 && back->music == tc.music && back->cheats.size() == 1);
+    v2.pop_back(); // charge utile tronquée : refusée
+    CHECK(!deserializeTrainer(v2));
+    {
+        // Les trainers au format v1 (sans musique ni couleur) restent lisibles.
+        auto v1 = serializeTrainer(TrainerConfig{"Ancien", "jeu", "", tc.cheats});
+        v1.resize(v1.size() - 8);
+        v1[0] = 1;
+        back = deserializeTrainer(v1);
+        CHECK(back && back->title == "Ancien" && back->cheats.size() == 1 && back->music.empty());
+    }
 
     std::cout << "== Écriture\n";
     int32_t v = 4242;

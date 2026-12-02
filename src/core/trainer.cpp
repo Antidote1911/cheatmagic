@@ -9,7 +9,7 @@ namespace cm {
 namespace {
 
 constexpr char kMagic[8] = {'C', 'M', 'T', 'R', 'A', 'I', 'N', '1'};
-constexpr uint32_t kVersion = 1;
+constexpr uint32_t kVersion = 2;
 
 std::filesystem::path fsPath(const std::string& s)
 {
@@ -108,13 +108,17 @@ std::vector<uint8_t> serializeTrainer(const TrainerConfig& cfg)
         w.u8(c.hex ? 1 : 0);
         w.str(c.script);
     }
+    w.u32(cfg.accent);
+    w.u32(static_cast<uint32_t>(cfg.music.size()));
+    w.out.insert(w.out.end(), cfg.music.begin(), cfg.music.end());
     return w.out;
 }
 
 std::optional<TrainerConfig> deserializeTrainer(const std::vector<uint8_t>& data)
 {
     Reader r{data};
-    if (r.u32() != kVersion) return std::nullopt;
+    const uint32_t version = r.u32();
+    if (version < 1 || version > kVersion) return std::nullopt;
     TrainerConfig cfg;
     cfg.title = r.str();
     cfg.processName = r.str();
@@ -132,6 +136,13 @@ std::optional<TrainerConfig> deserializeTrainer(const std::vector<uint8_t>& data
         c.hex = r.u8() != 0;
         c.script = r.str();
         cfg.cheats.push_back(std::move(c));
+    }
+    if (r.ok && version >= 2) {
+        cfg.accent = r.u32() & 0xFFFFFF;
+        uint32_t len = r.u32();
+        if (!r.ok || len > kMaxTrainerMusic || r.p + len > data.size()) return std::nullopt;
+        cfg.music.assign(data.begin() + static_cast<std::ptrdiff_t>(r.p), data.begin() + static_cast<std::ptrdiff_t>(r.p + len));
+        r.p += len;
     }
     if (!r.ok) return std::nullopt;
     return cfg;

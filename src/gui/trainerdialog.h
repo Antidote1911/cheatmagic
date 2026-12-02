@@ -2,12 +2,14 @@
 
 #include "cheattable.h"
 
+#include <QColor>
 #include <QDialog>
 
 class QLineEdit;
 class QPlainTextEdit;
 class QTableWidget;
 class QComboBox;
+class QPushButton;
 
 class TrainerDialog : public QDialog {
     Q_OBJECT
@@ -24,5 +26,9 @@ private:
     QPlainTextEdit* about_;
     QComboBox* platform_;
     QLineEdit* output_;
+    QLineEdit* music_;
+    QPushButton* accentBtn_;
+    QColor accent_{0x35, 0xE0, 0xFF};
+    void updateAccentButton();
     QTableWidget* table_;
 };

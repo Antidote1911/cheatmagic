@@ -38,7 +38,7 @@ int vkFor(HotKey k)
 HotkeyReader::HotkeyReader() = default;
 HotkeyReader::~HotkeyReader() = default;
 
-void HotkeyReader::init(const std::vector<HotKey>& keys)
+void HotkeyReader::init(const std::vector<HotKey>& keys, bool)
 {
     keys_ = keys;
     prev_.assign(keys_.size(), false);
@@ -108,6 +108,8 @@ bool testBit(const unsigned long* bits, int bit)
 
 } // namespace
 
+HotKey hotkeyFromEvdev(int code) { return fromEvdev(code); }
+
 HotkeyReader::HotkeyReader() = default;
 
 HotkeyReader::~HotkeyReader()
@@ -116,7 +118,7 @@ HotkeyReader::~HotkeyReader()
     if (rawTerm_) ::tcsetattr(STDIN_FILENO, TCSANOW, &g_oldTerm);
 }
 
-void HotkeyReader::init(const std::vector<HotKey>& keys)
+void HotkeyReader::init(const std::vector<HotKey>& keys, bool terminal)
 {
     keys_ = keys;
     // Claviers evdev (raccourcis globaux, nécessite root ou le groupe "input").
@@ -132,7 +134,7 @@ void HotkeyReader::init(const std::vector<HotKey>& keys)
     }
     global_ = !fds_.empty();
     // Terminal en mode brut (Ctrl+C reste actif).
-    if (::isatty(STDIN_FILENO) && ::tcgetattr(STDIN_FILENO, &g_oldTerm) == 0) {
+    if (terminal && ::isatty(STDIN_FILENO) && ::tcgetattr(STDIN_FILENO, &g_oldTerm) == 0) {
         termios t = g_oldTerm;
         t.c_lflag &= static_cast<tcflag_t>(~(ICANON | ECHO));
         t.c_cc[VMIN] = 0;

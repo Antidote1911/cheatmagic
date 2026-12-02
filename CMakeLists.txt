@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(CheatMagic VERSION 0.1.0 LANGUAGES CXX)
+project(CheatMagic VERSION 0.1.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -66,16 +66,56 @@ else()
 endif()
 
 # ---------------------------------------------------------------- stub de trainer autonome
-add_executable(trainer-stub src/trainer/main.cpp src/trainer/hotkeys.cpp)
+add_executable(trainer-stub
+    src/trainer/main.cpp
+    src/trainer/engine.cpp
+    src/trainer/hotkeys.cpp
+    src/trainer/gui.cpp
+    src/trainer/music.cpp
+    src/trainer/console.cpp
+    src/trainer/sysuser.cpp
+    src/trainer/window_x11.cpp
+    src/trainer/window_win.cpp
+    src/trainer/audio_linux.cpp
+    src/trainer/audio_win.cpp
+)
 target_include_directories(trainer-stub PRIVATE src/trainer)
 target_link_libraries(trainer-stub PRIVATE cmcore)
 set_target_properties(trainer-stub PROPERTIES
     OUTPUT_NAME ${CM_STUB_NAME}
-    RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/stubs)
+    RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/stubs
+    WIN32_EXECUTABLE ON)  # Windows : application graphique, sans console
+if(WIN32)
+    target_link_libraries(trainer-stub PRIVATE winmm gdi32 user32)
+endif()
+
+# Musique : libxm (lecteur de modules .xm/.mod/.s3m, WTFPL) est écrit en C23 avec des
+# extensions GNU. Avec un autre compilateur (MSVC), le stub est construit sans musique.
+if(CMAKE_C_COMPILER_ID MATCHES "^(GNU|Clang)$")
+    add_library(cmxm STATIC
+        third_party/libxm/xm.c
+        third_party/libxm/load.c
+        third_party/libxm/play.c)
+    set_target_properties(cmxm PROPERTIES C_STANDARD 23 C_STANDARD_REQUIRED ON C_EXTENSIONS ON)
+    target_include_directories(cmxm PUBLIC third_party/libxm)
+    target_compile_options(cmxm PRIVATE -w)
+    target_compile_definitions(cmxm PRIVATE
+        XM_VERBOSE=0 XM_LINEAR_INTERPOLATION=1 XM_RAMPING=1 XM_LIBXM_DELTA_SAMPLES=1 XM_STRINGS=1
+        XM_TIMING_FUNCTIONS=0 XM_MUTING_FUNCTIONS=0 XM_SAMPLE_RATE=0 XM_MICROSTEP_BITS=12
+        XM_PANNING_TYPE=8 XM_LOOPING_TYPE=0
+        XM_DISABLED_EFFECTS=0ULL XM_DISABLED_VOLUME_EFFECTS=0ULL XM_DISABLED_FEATURES=0ULL)
+    target_link_libraries(trainer-stub PRIVATE cmxm)
+    target_compile_definitions(trainer-stub PRIVATE CM_HAVE_XM)
+else()
+    message(WARNING "Compilateur C non GNU/Clang : le stub de trainer sera construit sans musique.")
+endif()
+
 if(MSVC)
     set_property(TARGET trainer-stub PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded")
     target_compile_options(trainer-stub PRIVATE /utf-8)
+    target_link_options(trainer-stub PRIVATE /ENTRY:mainCRTStartup)
 else()
+    target_compile_options(trainer-stub PRIVATE -Wall -Wextra)
     # Binaire entièrement statique : aucune dépendance sur la machine du joueur.
     target_link_options(trainer-stub PRIVATE -static -s)
 endif()

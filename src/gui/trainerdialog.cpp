@@ -3,11 +3,13 @@
 #include "trainer.hpp"
 
 #include <QCheckBox>
+#include <QColorDialog>
 #include <QComboBox>
 #include <QCoreApplication>
 #include <QDialogButtonBox>
 #include <QDir>
 #include <QFileDialog>
+#include <QFile>
 #include <QFileInfo>
 #include <QFormLayout>
 #include <QHBoxLayout>
@@ -17,6 +19,7 @@
 #include <QMessageBox>
 #include <QPlainTextEdit>
 #include <QPushButton>
+#include <QRegularExpression>
 #include <QTableWidget>
 #include <QVBoxLayout>
 
@@ -40,8 +43,9 @@ TrainerDialog::TrainerDialog(const std::vector<CheatEntry>& entries, const QStri
     setWindowTitle(tr("Générer un trainer autonome"));
     resize(900, 640);
     auto* lay = new QVBoxLayout(this);
-    auto* intro = new QLabel(tr("Le trainer est un petit exécutable <b>sans aucune dépendance</b> : il attend le jeu, "
-                                "puis active les cheats avec des raccourcis clavier globaux."));
+    auto* intro = new QLabel(tr("Le trainer est un petit exécutable <b>sans aucune dépendance</b>, avec une fenêtre façon "
+                                "« keygen » (scroller, musique tracker) : il attend le jeu, puis active les cheats par "
+                                "raccourcis clavier globaux ou d'un clic."));
     intro->setWordWrap(true);
     lay->addWidget(intro);
     auto* form = new QFormLayout;
@@ -73,6 +77,18 @@ TrainerDialog::TrainerDialog(const std::vector<CheatEntry>& entries, const QStri
     form->addRow(tr("Titre :"), title_);
     form->addRow(tr("Processus du jeu :"), process_);
     form->addRow(tr("À propos :"), about_);
+    music_ = new QLineEdit;
+    music_->setPlaceholderText(tr("Facultatif : module tracker .xm, .mod ou .s3m joué en boucle"));
+    music_->setClearButtonEnabled(true);
+    auto* browseMusic = new QPushButton(tr("Parcourir…"));
+    auto* musicRow = new QHBoxLayout;
+    musicRow->addWidget(music_, 1);
+    musicRow->addWidget(browseMusic);
+    accentBtn_ = new QPushButton;
+    accentBtn_->setFixedWidth(120);
+    updateAccentButton();
+    form->addRow(tr("Musique :"), musicRow);
+    form->addRow(tr("Couleur d'accent :"), accentBtn_);
     form->addRow(tr("Plateforme cible :"), platform_);
     form->addRow(tr("Fichier de sortie :"), outRow);
     lay->addLayout(form);
@@ -133,8 +149,27 @@ TrainerDialog::TrainerDialog(const std::vector<CheatEntry>& entries, const QStri
         QString p = QFileDialog::getSaveFileName(this, tr("Enregistrer le trainer"), output_->text());
         if (!p.isEmpty()) output_->setText(p);
     });
+    connect(browseMusic, &QPushButton::clicked, this, [this] {
+        QString p = QFileDialog::getOpenFileName(this, tr("Musique du trainer"), music_->text(),
+                                                 tr("Modules tracker (*.xm *.mod *.s3m);;Tous les fichiers (*)"));
+        if (!p.isEmpty()) music_->setText(p);
+    });
+    connect(accentBtn_, &QPushButton::clicked, this, [this] {
+        QColor c = QColorDialog::getColor(accent_, this, tr("Couleur d'accent du trainer"));
+        if (c.isValid()) {
+            accent_ = c;
+            updateAccentButton();
+        }
+    });
     connect(box, &QDialogButtonBox::rejected, this, &QDialog::reject);
     connect(gen, &QPushButton::clicked, this, &TrainerDialog::generate);
+}
+
+void TrainerDialog::updateAccentButton()
+{
+    accentBtn_->setText(accent_.name().toUpper());
+    accentBtn_->setStyleSheet(QStringLiteral("background-color: %1; color: %2; font-weight: bold;")
+                                  .arg(accent_.name(), accent_.lightness() > 140 ? "#000000" : "#ffffff"));
 }
 
 void TrainerDialog::generate()
@@ -175,6 +210,29 @@ void TrainerDialog::generate()
     if (cfg.cheats.empty()) {
         QMessageBox::warning(this, tr("Trainer"), tr("Aucun cheat sélectionné."));
         return;
+    }
+    cfg.accent = static_cast<uint32_t>(accent_.rgb() & 0xFFFFFF);
+    if (const QString musicPath = music_->text().trimmed(); !musicPath.isEmpty()) {
+        QFile f(musicPath);
+        if (!f.open(QIODevice::ReadOnly)) {
+            QMessageBox::warning(this, tr("Trainer"), tr("Impossible de lire la musique :\n%1").arg(musicPath));
+            return;
+        }
+        if (f.size() > static_cast<qint64>(kMaxTrainerMusic)) {
+            QMessageBox::warning(this, tr("Trainer"), tr("Module trop volumineux (32 Mo maximum)."));
+            return;
+        }
+        const QByteArray data = f.readAll();
+        // Formats lus par le trainer : FastTracker 2 (.xm), Scream Tracker 3 (.s3m), ProTracker (.mod).
+        const bool known = data.startsWith("Extended Module: ") || data.mid(44, 4) == "SCRM" ||
+                           (data.size() > 1084 && QByteArrayList{"M.K.", "M!K!", "FLT4", "4CHN", "6CHN", "8CHN"}.contains(data.mid(1080, 4)));
+        if (!known &&
+            QMessageBox::question(this, tr("Trainer"),
+                                  tr("« %1 » ne ressemble pas à un module .xm, .s3m ou .mod : le trainer risque de "
+                                     "rester muet. Continuer ?")
+                                      .arg(QFileInfo(musicPath).fileName())) != QMessageBox::Yes)
+            return;
+        cfg.music.assign(data.begin(), data.end());
     }
     const QString stub = platform_->currentData().toStringList().value(0);
     if (!QFileInfo::exists(stub)) {
