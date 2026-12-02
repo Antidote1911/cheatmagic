@@ -389,7 +389,7 @@
 {"  Touche        Cheat                                   État", "  Key           Cheat                                   State"},
 {"  Raccourcis globaux actifs (fonctionnent en jeu). Ctrl+C pour quitter.\n", "  Global hotkeys active (they work in game). Press Ctrl+C to quit.\n"},
 {"  Raccourcis actifs quand ce terminal a le focus (lancez avec sudo pour des\n  raccourcis globaux). Ctrl+C pour quitter.\n", "  Hotkeys work while this terminal has focus (run with sudo for global\n  hotkeys). Press Ctrl+C to quit.\n"},
-{"%s\nTrainer fermé.\n", "%s\nTrainer closed.\n"},
+{"Trainer fermé.\n", "Trainer closed.\n"},
 {"Ceci est le modèle (stub) de trainer de CheatMagic.\nIl ne contient aucun cheat : générez un trainer depuis CheatMagic\n(menu Fichier > Générer un trainer autonome…).", "This is the CheatMagic trainer stub.\nIt contains no cheats: generate a trainer from CheatMagic\n(File menu > Generate standalone trainer…)."},
 {"Astuce : lancez ce trainer avec sudo pour accéder à la mémoire du jeu\net activer les raccourcis globaux.\n", "Tip: run this trainer with sudo to access the game memory\nand enable global hotkeys.\n"},
 {"Impossible d'ouvrir la fenêtre du trainer.", "Could not open the trainer window."},

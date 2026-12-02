@@ -82,6 +82,6 @@ void runConsole(Engine& eng, std::atomic<bool>& quit)
         }
         std::this_thread::sleep_for(std::chrono::milliseconds(15));
     }
-    std::printf(T("%s\nTrainer fermé.\n"), kReset);
+    std::printf("%s\n%s", kReset, T("Trainer fermé.\n"));
 }
 #endif

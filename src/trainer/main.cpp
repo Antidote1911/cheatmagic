@@ -90,8 +90,9 @@ int main(int argc, char** argv)
     }
 #ifndef _WIN32
     if (::geteuid() != 0)
-        std::fprintf(stderr, T("Astuce : lancez ce trainer avec sudo pour accéder à la mémoire du jeu\n"
-                             "et activer les raccourcis globaux.\n"));
+        std::fputs(T("Astuce : lancez ce trainer avec sudo pour accéder à la mémoire du jeu\n"
+                   "et activer les raccourcis globaux.\n"),
+                   stderr);
 #endif
     Engine engine(std::move(*cfg));
     bool shown = !console && runGui(engine, g_quit, opt);

@@ -8,3 +8,10 @@ set(CMAKE_FIND_ROOT_PATH /usr/x86_64-w64-mingw32)
 set(CMAKE_FIND_ROOT_PATH_MODE_PROGRAM NEVER)
 set(CMAKE_FIND_ROOT_PATH_MODE_LIBRARY ONLY)
 set(CMAKE_FIND_ROOT_PATH_MODE_INCLUDE ONLY)
+
+# Les options de l'hôte (CFLAGS/LDFLAGS d'un makepkg, par exemple -fstack-clash-protection ou
+# -Wl,-z,relro) ne valent pas pour la cible Windows : on repart d'un environnement vide.
+set(ENV{CFLAGS} "")
+set(ENV{CXXFLAGS} "")
+set(ENV{CPPFLAGS} "")
+set(ENV{LDFLAGS} "")

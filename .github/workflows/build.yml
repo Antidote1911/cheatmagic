@@ -43,15 +43,23 @@ jobs:
           mkdir -p "$dist"
           cp build/cheatmagic.exe LICENSE README.md "$dist/"
           cp -r build/stubs "$dist/stubs"
-          windeployqt6 --release --no-system-d3d-compiler --no-opengl-sw "$dist/cheatmagic.exe"
+          # Sans les traductions de windeployqt (il lui faut lconvert) : on ne copie que les
+          # boutons standard de Qt en français.
+          windeployqt6 --release --no-translations --no-system-d3d-compiler --no-opengl-sw "$dist/cheatmagic.exe"
+          mkdir -p "$dist/translations"
+          cp "$MINGW_PREFIX/share/qt6/translations/qtbase_fr.qm" "$dist/translations/"
           # DLL de MSYS2 dont dépendent l'exécutable et les greffons Qt (libstdc++, capstone…).
           for pass in 1 2; do
-            find "$dist" \( -name '*.exe' -o -name '*.dll' \) ! -path '*/stubs/*' -print0 \
-              | xargs -0 -n1 ldd 2>/dev/null | awk '$3 ~ /\/ucrt64\/bin\// {print $3}' | sort -u \
-              | while read -r dll; do cp -n "$dll" "$dist/"; done
+            find "$dist" \( -name '*.exe' -o -name '*.dll' \) ! -path '*/stubs/*' | while read -r bin; do
+              ldd "$bin" 2>/dev/null || true
+            done | awk '$3 ~ /\/ucrt64\/bin\// {print $3}' | sort -u | while read -r dll; do
+              [ -e "$dist/$(basename "$dll")" ] || cp "$dll" "$dist/"
+            done
           done
+          test -e "$dist/platforms/qwindows.dll"
+          ls "$dist"
           # Le stub doit rester autonome : aucune DLL hors du système.
-          if ldd build/stubs/trainer-stub-windows.exe | grep -qi ucrt64; then
+          if ldd build/stubs/trainer-stub-windows.exe | grep -i ucrt64; then
             echo "le stub de trainer dépend de DLL MSYS2" >&2; exit 1
           fi
 
