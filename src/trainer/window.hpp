@@ -20,7 +20,12 @@ public:
     Window(const Window&) = delete;
     Window& operator=(const Window&) = delete;
 
-    bool open(int width, int height, const std::string& title);
+    // Fenêtre sans bordure, de taille fixe. icon48 : 48x48 pixels 0xAARRGGBB (facultatif, X11 ;
+    // sous Windows l'icône vient des ressources de l'exécutable).
+    bool open(int width, int height, const std::string& title, const uint32_t* icon48 = nullptr);
+    // Zone servant de barre de titre : un clic gauche y déplace la fenêtre.
+    void setDragArea(int x0, int y0, int x1, int y1);
+    void minimize();
     void close();
     // false si la connexion au serveur d'affichage est perdue.
     bool poll(std::vector<WinEvent>& events);

@@ -17,6 +17,7 @@ namespace {
 constexpr int kW = 560;
 constexpr int kRowH = 26;
 constexpr int kMaxRows = 12;
+constexpr int kBtn = 20; // boutons réduire / fermer
 
 uint32_t mix(uint32_t a, uint32_t b, float t)
 {
@@ -187,13 +188,29 @@ public:
         accent_ = cfg.accent & 0xFFFFFF;
         if (((accent_ >> 16) & 0xFF) + ((accent_ >> 8) & 0xFF) + (accent_ & 0xFF) < 150) accent_ = 0x35E0FF; // trop sombre
         rows_ = std::clamp(static_cast<int>(cfg.cheats.size()), 3, kMaxRows);
+        // En-tête : logo personnalisé s'il y en a un, sinon titre en grand.
+        hasBanner_ = cfg.bannerW > 0 && cfg.bannerH > 0 && cfg.bannerW <= kW &&
+                     cfg.banner.size() == static_cast<size_t>(cfg.bannerW) * cfg.bannerH * 4;
+        sepY_ = hasBanner_ ? std::max(46, cfg.bannerH + 20) : 82;
+        listTop_ = sepY_ + 42;
         listH_ = rows_ * kRowH;
         msgY_ = listTop_ + listH_ + 12;
         scrollY_ = msgY_ + 30;
         barY_ = scrollY_ + 60;
         cv_.resize(kW, barY_ + 26);
 
-        if (!win_.open(cv_.w, cv_.h, cfg.title)) return false;
+        const uint32_t* icon = nullptr;
+        std::vector<uint32_t> iconPx;
+        for (auto& ic : cfg.icons)
+            if (ic.size == 48 && ic.bgra.size() == 48 * 48 * 4) {
+                iconPx.resize(48 * 48);
+                for (size_t i = 0; i < iconPx.size(); ++i)
+                    iconPx[i] = static_cast<uint32_t>(ic.bgra[i * 4]) | (static_cast<uint32_t>(ic.bgra[i * 4 + 1]) << 8) |
+                                (static_cast<uint32_t>(ic.bgra[i * 4 + 2]) << 16) | (static_cast<uint32_t>(ic.bgra[i * 4 + 3]) << 24);
+                icon = iconPx.data();
+            }
+        if (!win_.open(cv_.w, cv_.h, cfg.title, icon)) return false;
+        win_.setDragArea(0, 0, kW - 2 * kBtn - 10, sepY_); // l'en-tête sert de barre de titre
         eng_.start(false);
         win_.setIdleCallback([this] { step(); });
 
@@ -232,7 +249,8 @@ private:
     AudioOut audio_;
     uint32_t accent_ = 0x35E0FF;
     int rows_ = 3, listH_ = 0, msgY_ = 0, scrollY_ = 0, barY_ = 0;
-    const int sepY_ = 82, listTop_ = 124;
+    int sepY_ = 82, listTop_ = 124;
+    bool hasBanner_ = false;
     int first_ = 0;       // première ligne visible
     int mouseX_ = -1, mouseY_ = -1;
     bool closed_ = false;
@@ -265,6 +283,14 @@ private:
 
     // Zone cliquable du bouton musique.
     bool overMusic(int x, int y) const { return music_.loaded() && x >= kW - 78 && x < kW - 8 && y >= barY_ + 3 && y < barY_ + 23; }
+    // Boutons de la barre de titre : 1 = réduire, 2 = fermer, 0 = aucun.
+    int overButton(int x, int y) const
+    {
+        if (y < 6 || y >= 6 + kBtn) return 0;
+        if (x >= kW - 6 - kBtn && x < kW - 6) return 2;
+        if (x >= kW - 8 - 2 * kBtn && x < kW - 8 - kBtn) return 1;
+        return 0;
+    }
     int rowAt(int x, int y) const
     {
         if (x < 12 || x >= kW - 12 || y < listTop_ || y >= listTop_ + listH_) return -1;
@@ -301,7 +327,11 @@ private:
             case WinEvent::MouseDown:
                 mouseX_ = e.x;
                 mouseY_ = e.y;
-                if (overMusic(e.x, e.y))
+                if (overButton(e.x, e.y) == 2)
+                    closed_ = true;
+                else if (overButton(e.x, e.y) == 1)
+                    win_.minimize();
+                else if (overMusic(e.x, e.y))
                     music_.setEnabled(!music_.enabled());
                 else if (int r = rowAt(e.x, e.y); r >= 0)
                     eng_.trigger(static_cast<size_t>(r));
@@ -377,7 +407,7 @@ private:
             if (s.speed > 45.f) cv_.add(static_cast<int>(s.x) + 1, static_cast<int>(s.y), 0xC8D4FF, b * 0.4f);
         }
         // Barres « copper » derrière le titre.
-        for (int k = 0; k < 3; ++k) {
+        for (int k = 0; k < (hasBanner_ ? 0 : 3); ++k) {
             float cy = 34.f + std::sin(ft * 1.3f + static_cast<float>(k) * 2.1f) * 20.f;
             for (int j = -7; j <= 7; ++j) {
                 float a = (1.f - std::abs(static_cast<float>(j)) / 8.f) * 0.20f;
@@ -385,14 +415,25 @@ private:
                 for (int x = 0; x < kW; ++x) cv_.add(x, y, accent_, a);
             }
         }
-        // Titre.
-        std::string title = cfg.title;
-        int scale = textWidth(title, 2) <= kW - 32 ? 2 : 1;
-        if (scale == 1) title = elide(title, kW - 32);
-        int ty = scale == 2 ? 18 : 26;
-        cv_.textCentered(kW / 2 + 2, ty + 2, title, 0x05060C, scale);
-        cv_.textCentered(kW / 2, ty, title, white, scale, mix(accent_, white, 0.15f));
-        cv_.textCentered(kW / 2, 58, "· trainer +" + std::to_string(cfg.cheats.size()) + " ·", mix(accent_, dim, 0.5f));
+        if (hasBanner_) {
+            // Logo personnalisé, centré, mélangé au fond selon son canal alpha.
+            const int bw = cfg.bannerW, bh = cfg.bannerH, bx = (kW - bw) / 2, by = (sepY_ - bh) / 2;
+            for (int y = 0; y < bh; ++y)
+                for (int x = 0; x < bw; ++x) {
+                    const uint8_t* p = &cfg.banner[(static_cast<size_t>(y) * bw + x) * 4];
+                    if (p[3]) cv_.blend(bx + x, by + y, (static_cast<uint32_t>(p[0]) << 16) | (static_cast<uint32_t>(p[1]) << 8) | p[2],
+                                        static_cast<float>(p[3]) / 255.f);
+                }
+        } else {
+            // Titre.
+            std::string title = cfg.title;
+            int scale = textWidth(title, 2) <= kW - 32 ? 2 : 1;
+            if (scale == 1) title = elide(title, kW - 32);
+            int ty = scale == 2 ? 18 : 26;
+            cv_.textCentered(kW / 2 + 2, ty + 2, title, 0x05060C, scale);
+            cv_.textCentered(kW / 2, ty, title, white, scale, mix(accent_, white, 0.15f));
+            cv_.textCentered(kW / 2, 58, "· trainer +" + std::to_string(cfg.cheats.size()) + " ·", mix(accent_, dim, 0.5f));
+        }
         for (int x = 16; x < kW - 16; ++x) {
             float a = 0.25f + 0.75f * std::pow(std::max(0.f, std::sin(static_cast<float>(x) * 0.012f - ft * 1.5f)), 6.f);
             cv_.blend(x, sepY_, accent_, a);
@@ -518,6 +559,25 @@ private:
             cv_.textCentered(kW - 43, barY_ + 5, mon ? "♪ ON" : "♪ OFF", mon ? mix(accent_, white, 0.4f) : dim);
         }
 
+        // Fenêtre sans bordure : cadre et boutons réduire / fermer dessinés ici.
+        const int over = overButton(mouseX_, mouseY_);
+        const int bxClose = kW - 6 - kBtn, bxMin = kW - 8 - 2 * kBtn;
+        cv_.box(bxMin, 6, kBtn, kBtn, accent_, over == 1 ? 0.35f : 0.10f, 0.45f);
+        cv_.fill(bxMin + 6, 6 + kBtn - 7, kBtn - 12, 2, over == 1 ? white : dim);
+        cv_.box(bxClose, 6, kBtn, kBtn, over == 2 ? red : accent_, over == 2 ? 0.85f : 0.10f, 0.45f);
+        for (int i = 0; i < 8; ++i)
+            for (int k = 0; k < 2; ++k) {
+                cv_.put(bxClose + 6 + i + k, 12 + i, over == 2 ? white : dim);
+                cv_.put(bxClose + 13 - i + k, 12 + i, over == 2 ? white : dim);
+            }
+        for (int x = 0; x < kW; ++x) {
+            cv_.blend(x, 0, accent_, 0.55f);
+            cv_.blend(x, cv_.h - 1, accent_, 0.55f);
+        }
+        for (int y = 0; y < cv_.h; ++y) {
+            cv_.blend(0, y, accent_, 0.55f);
+            cv_.blend(kW - 1, y, accent_, 0.55f);
+        }
     }
 };
 

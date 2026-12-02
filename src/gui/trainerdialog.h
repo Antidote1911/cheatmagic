@@ -27,6 +27,8 @@ private:
     QComboBox* platform_;
     QLineEdit* output_;
     QLineEdit* music_;
+    QLineEdit* banner_;
+    QLineEdit* icon_;
     QPushButton* accentBtn_;
     QColor accent_{0x35, 0xE0, 0xFF};
     void updateAccentButton();

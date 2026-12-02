@@ -93,7 +93,8 @@ struct Window::Impl {
     uint32_t root = 0, win = 0, gc = 0;
     uint8_t depth = 24;
     size_t maxRequest = 65535 * 4; // octets
-    uint32_t wmDelete = 0, wmProtocols = 0;
+    uint32_t wmDelete = 0, wmProtocols = 0, moveResize = 0, changeState = 0;
+    int drag[4] = {0, 0, 0, 0};
     std::vector<uint8_t> in;
     std::vector<uint32_t> scaled;
     bool dead = false;
@@ -258,6 +259,25 @@ struct Window::Impl {
         return rd32(r + 8);
     }
 
+    // Message client adressé au gestionnaire de fenêtres (via la fenêtre racine).
+    void wmMessage(uint32_t type, const uint32_t data[5])
+    {
+        if (!type) return;
+        Buf b;
+        b.u8(25); // SendEvent
+        b.u8(0);
+        b.u16(11);
+        b.u32(root);
+        b.u32(0x80000 | 0x100000); // SubstructureNotify | SubstructureRedirect
+        b.u8(33);                  // ClientMessage
+        b.u8(32);
+        b.u16(0);
+        b.u32(win);
+        b.u32(type);
+        for (int i = 0; i < 5; ++i) b.u32(data[i]);
+        send(b);
+    }
+
     void property(uint32_t prop, uint32_t type, uint8_t format, const void* data, size_t units)
     {
         const size_t bytes = units * (format / 8);
@@ -282,7 +302,23 @@ Window::Window() = default;
 Window::~Window() { close(); }
 void Window::setIdleCallback(std::function<void()>) {}
 
-bool Window::open(int width, int height, const std::string& title)
+void Window::setDragArea(int x0, int y0, int x1, int y1)
+{
+    if (!d_) return;
+    d_->drag[0] = x0;
+    d_->drag[1] = y0;
+    d_->drag[2] = x1;
+    d_->drag[3] = y1;
+}
+
+void Window::minimize()
+{
+    if (!d_) return;
+    const uint32_t data[5] = {3 /* IconicState */, 0, 0, 0, 0};
+    d_->wmMessage(d_->changeState, data);
+}
+
+bool Window::open(int width, int height, const std::string& title, const uint32_t* icon48)
 {
     if (d_) return false;
     auto* d = new Impl;
@@ -296,6 +332,10 @@ bool Window::open(int width, int height, const std::string& title)
     const uint32_t netName = d->internAtom("_NET_WM_NAME");
     d->wmProtocols = d->internAtom("WM_PROTOCOLS");
     d->wmDelete = d->internAtom("WM_DELETE_WINDOW");
+    d->moveResize = d->internAtom("_NET_WM_MOVERESIZE");
+    d->changeState = d->internAtom("WM_CHANGE_STATE");
+    const uint32_t motif = d->internAtom("_MOTIF_WM_HINTS");
+    const uint32_t netIcon = d->internAtom("_NET_WM_ICON");
     if (d->dead || !d->wmProtocols || !d->wmDelete) {
         delete d;
         return false;
@@ -341,6 +381,17 @@ bool Window::open(int width, int height, const std::string& title)
     hints[5] = hints[7] = static_cast<uint32_t>(pw);
     hints[6] = hints[8] = static_cast<uint32_t>(ph);
     d->property(40 /* WM_NORMAL_HINTS */, 41 /* WM_SIZE_HINTS */, 32, hints, 18);
+
+    if (motif) { // pas de décorations : la fenêtre dessine sa propre barre de titre
+        const uint32_t mwm[5] = {2 /* MWM_HINTS_DECORATIONS */, 0, 0, 0, 0};
+        d->property(motif, motif, 32, mwm, 5);
+    }
+    if (netIcon && icon48) {
+        std::vector<uint32_t> ic(2 + 48 * 48);
+        ic[0] = ic[1] = 48;
+        std::memcpy(&ic[2], icon48, 48 * 48 * 4);
+        d->property(netIcon, 6 /* CARDINAL */, 32, ic.data(), ic.size());
+    }
 
     d->gc = d->newId();
     Buf g;
@@ -403,7 +454,19 @@ bool Window::poll(std::vector<WinEvent>& events)
             events.push_back({WinEvent::Key, x, y, e[1] - 8});
             break;
         case 4: // ButtonPress
-            if (e[1] == 1) events.push_back({WinEvent::MouseDown, x, y});
+            if (e[1] == 1 && x >= d_->drag[0] && x < d_->drag[2] && y >= d_->drag[1] && y < d_->drag[3]) {
+                // Déplacement confié au gestionnaire de fenêtres (_NET_WM_MOVERESIZE), après
+                // avoir relâché la capture implicite du pointeur.
+                Buf u;
+                u.u8(27); // UngrabPointer
+                u.u8(0);
+                u.u16(2);
+                u.u32(rd32(e + 4));
+                d_->send(u);
+                const uint32_t data[5] = {rd16(e + 20), rd16(e + 22), 8 /* MOVE */, 1, 1};
+                d_->wmMessage(d_->moveResize, data);
+            } else if (e[1] == 1)
+                events.push_back({WinEvent::MouseDown, x, y});
             if (e[1] == 4) events.push_back({WinEvent::Wheel, x, y, 1});
             if (e[1] == 5) events.push_back({WinEvent::Wheel, x, y, -1});
             break;

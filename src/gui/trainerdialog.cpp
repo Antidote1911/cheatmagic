@@ -14,6 +14,8 @@
 #include <QFormLayout>
 #include <QHBoxLayout>
 #include <QHeaderView>
+#include <QImage>
+#include <QImageReader>
 #include <QLabel>
 #include <QLineEdit>
 #include <QMessageBox>
@@ -41,7 +43,7 @@ TrainerDialog::TrainerDialog(const std::vector<CheatEntry>& entries, const QStri
     : QDialog(parent), entries_(entries)
 {
     setWindowTitle(tr("Générer un trainer autonome"));
-    resize(900, 640);
+    resize(900, 720);
     auto* lay = new QVBoxLayout(this);
     auto* intro = new QLabel(tr("Le trainer est un petit exécutable <b>sans aucune dépendance</b>, avec une fenêtre façon "
                                 "« keygen » (scroller, musique tracker) : il attend le jeu, puis active les cheats par "
@@ -84,10 +86,34 @@ TrainerDialog::TrainerDialog(const std::vector<CheatEntry>& entries, const QStri
     auto* musicRow = new QHBoxLayout;
     musicRow->addWidget(music_, 1);
     musicRow->addWidget(browseMusic);
+    // Champ « fichier image » avec bouton Parcourir.
+    auto imageRow = [this](QLineEdit*& edit, const QString& placeholder, const QString& caption) {
+        edit = new QLineEdit;
+        edit->setPlaceholderText(placeholder);
+        edit->setClearButtonEnabled(true);
+        auto* btn = new QPushButton(tr("Parcourir…"));
+        auto* row = new QHBoxLayout;
+        row->addWidget(edit, 1);
+        row->addWidget(btn);
+        connect(btn, &QPushButton::clicked, this, [this, edit, caption] {
+            QStringList exts;
+            for (const QByteArray& f : QImageReader::supportedImageFormats()) exts << "*." + QString::fromLatin1(f);
+            QString p = QFileDialog::getOpenFileName(this, caption, edit->text(),
+                                                     tr("Images (%1);;Tous les fichiers (*)").arg(exts.join(' ')));
+            if (!p.isEmpty()) edit->setText(p);
+        });
+        return row;
+    };
+    auto* bannerRow = imageRow(banner_, tr("Facultatif : image affichée en en-tête à la place du titre (%1×%2 max, transparence gérée)")
+                                            .arg(kTrainerBannerMaxW).arg(kTrainerBannerMaxH),
+                               tr("Logo du trainer"));
+    auto* iconRow = imageRow(icon_, tr("Facultatif : icône de la fenêtre et du .exe Windows (image carrée)"), tr("Icône du trainer"));
     accentBtn_ = new QPushButton;
     accentBtn_->setFixedWidth(120);
     updateAccentButton();
     form->addRow(tr("Musique :"), musicRow);
+    form->addRow(tr("Logo :"), bannerRow);
+    form->addRow(tr("Icône :"), iconRow);
     form->addRow(tr("Couleur d'accent :"), accentBtn_);
     form->addRow(tr("Plateforme cible :"), platform_);
     form->addRow(tr("Fichier de sortie :"), outRow);
@@ -233,6 +259,39 @@ void TrainerDialog::generate()
                                       .arg(QFileInfo(musicPath).fileName())) != QMessageBox::Yes)
             return;
         cfg.music.assign(data.begin(), data.end());
+    }
+    // Les images sont décodées et redimensionnées ici : le stub ne contient aucun décodeur.
+    if (const QString path = banner_->text().trimmed(); !path.isEmpty()) {
+        QImage img(path);
+        if (img.isNull()) {
+            QMessageBox::warning(this, tr("Trainer"), tr("Impossible de lire le logo :\n%1").arg(path));
+            return;
+        }
+        if (img.width() > kTrainerBannerMaxW || img.height() > kTrainerBannerMaxH)
+            img = img.scaled(kTrainerBannerMaxW, kTrainerBannerMaxH, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+        img = img.convertToFormat(QImage::Format_RGBA8888);
+        cfg.bannerW = static_cast<uint16_t>(img.width());
+        cfg.bannerH = static_cast<uint16_t>(img.height());
+        cfg.banner.reserve(static_cast<size_t>(img.width()) * img.height() * 4);
+        for (int y = 0; y < img.height(); ++y)
+            cfg.banner.insert(cfg.banner.end(), img.constScanLine(y), img.constScanLine(y) + img.width() * 4);
+    }
+    if (const QString path = icon_->text().trimmed(); !path.isEmpty()) {
+        const QImage img(path);
+        if (img.isNull()) {
+            QMessageBox::warning(this, tr("Trainer"), tr("Impossible de lire l'icône :\n%1").arg(path));
+            return;
+        }
+        for (int size : kTrainerIconSizes) {
+            // Format_ARGB32 = octets B, G, R, A sur les machines petit-boutistes (x86).
+            const QImage sc = img.scaled(size, size, Qt::IgnoreAspectRatio, Qt::SmoothTransformation)
+                                  .convertToFormat(QImage::Format_ARGB32);
+            TrainerIcon ic;
+            ic.size = size;
+            for (int y = 0; y < size; ++y)
+                ic.bgra.insert(ic.bgra.end(), sc.constScanLine(y), sc.constScanLine(y) + size * 4);
+            cfg.icons.push_back(std::move(ic));
+        }
     }
     const QString stub = platform_->currentData().toStringList().value(0);
     if (!QFileInfo::exists(stub)) {

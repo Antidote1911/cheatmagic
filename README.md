@@ -52,13 +52,18 @@ clic sur la ligne.
 
 ![Trainer](docs/trainer.png)
 
-L'interface est une fenêtre dans l'esprit des *keygens* d'autrefois : starfield, barres « copper »,
-scroller sinusoïdal (titre + texte « À propos ») et oscilloscope de la musique.
+L'interface est une fenêtre dans l'esprit des *keygens* d'autrefois : sans bordure (on la déplace
+par son en-tête), starfield, barres « copper », scroller sinusoïdal (titre + texte « À propos ») et
+oscilloscope de la musique.
 
 - **Musique** : choisissez un module tracker **`.xm`** (ou `.mod` / `.s3m`) dans le dialogue ; il est
   embarqué dans l'exécutable et joué en boucle par [libxm](third_party/libxm). Bouton `♪` pour
   couper le son, option `--mute` pour démarrer en silence. Aucun module n'est fourni : utilisez une
   musique dont vous avez les droits (voir par exemple [The Mod Archive](https://modarchive.org/)).
+- **Logo** : une image (PNG transparent conseillé, 560×180 max, réduite sinon) remplace le titre
+  en en-tête.
+- **Icône** : une image carrée devient l'icône de la fenêtre et, pour Windows, celle du `.exe`
+  (les icônes 16 / 32 / 48 / 64 px du stub sont remplacées en place).
 - **Couleur d'accent** au choix.
 - **Toujours sans dépendance** : le rendu est logiciel. Sous Windows le stub n'utilise que
   GDI + waveOut ; sous Linux il parle le protocole X11 directement sur le socket (XWayland
@@ -168,5 +173,5 @@ tests/         test de bout en bout du cœur
 - Assembleur x86 intégré (Keystone) pour les scripts d'injection de code (`alloc`, `jmp`, code cave).
 - Speedhack, débogueur pas-à-pas complet, dissecteur de structures, scripting Lua.
 - Raccourcis globaux dans l'interface principale.
-- Trainer : image de fond et icône personnalisées, fenêtre sans bordure, fenêtre Wayland native.
+- Trainer : image de fond plein cadre, icône 256 px, fenêtre Wayland native.
 - Validation sur Windows réel (le code Windows est compilé et vérifié avec MinGW ; tests en cours).

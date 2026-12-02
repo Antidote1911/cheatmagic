@@ -14,6 +14,7 @@ struct Window::Impl {
     int w = 0, h = 0;
     bool tracking = false;
     bool modal = false;
+    RECT drag = {0, 0, 0, 0};
     std::vector<WinEvent> events;
     std::function<void()> idle;
     const uint32_t* last = nullptr;
@@ -41,6 +42,12 @@ struct Window::Impl {
             return 0;
         case WM_ERASEBKGND:
             return 1;
+        case WM_NCHITTEST: {
+            // Fenêtre sans bordure : la zone de titre dessinée se comporte comme une vraie barre.
+            POINT pt = {GET_X_LPARAM(lp), GET_Y_LPARAM(lp)};
+            ScreenToClient(hwnd, &pt);
+            return PtInRect(&d->drag, pt) ? HTCAPTION : HTCLIENT;
+        }
         case WM_PAINT: {
             PAINTSTRUCT ps;
             HDC dc = BeginPaint(hwnd, &ps);
@@ -94,7 +101,17 @@ void Window::setIdleCallback(std::function<void()> cb)
     if (d_) d_->idle = std::move(cb);
 }
 
-bool Window::open(int width, int height, const std::string& title)
+void Window::setDragArea(int x0, int y0, int x1, int y1)
+{
+    if (d_) d_->drag = {x0, y0, x1, y1};
+}
+
+void Window::minimize()
+{
+    if (d_) ShowWindow(d_->hwnd, SW_MINIMIZE);
+}
+
+bool Window::open(int width, int height, const std::string& title, const uint32_t*)
 {
     if (d_) return false;
     HINSTANCE inst = GetModuleHandleW(nullptr);
@@ -102,7 +119,8 @@ bool Window::open(int width, int height, const std::string& title)
     wc.lpfnWndProc = Impl::proc;
     wc.hInstance = inst;
     wc.hCursor = LoadCursorW(nullptr, MAKEINTRESOURCEW(32512) /* IDC_ARROW */);
-    wc.hIcon = LoadIconW(nullptr, MAKEINTRESOURCEW(32512) /* IDI_APPLICATION */);
+    wc.hIcon = LoadIconW(inst, MAKEINTRESOURCEW(1)); // resources/trainer.rc
+    if (!wc.hIcon) wc.hIcon = LoadIconW(nullptr, MAKEINTRESOURCEW(32512) /* IDI_APPLICATION */);
     wc.lpszClassName = L"CheatMagicTrainer";
     RegisterClassW(&wc);
 
@@ -110,10 +128,8 @@ bool Window::open(int width, int height, const std::string& title)
     std::wstring wtitle(static_cast<size_t>(n > 0 ? n : 1), L'\0');
     MultiByteToWideChar(CP_UTF8, 0, title.c_str(), -1, wtitle.data(), n);
 
-    const DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
-    RECT r = {0, 0, width, height};
-    AdjustWindowRect(&r, style, FALSE);
-    const int ww = r.right - r.left, wh = r.bottom - r.top;
+    const DWORD style = WS_POPUP | WS_SYSMENU | WS_MINIMIZEBOX; // sans bordure, réductible
+    const int ww = width, wh = height;
     const int x = (GetSystemMetrics(SM_CXSCREEN) - ww) / 2, y = (GetSystemMetrics(SM_CYSCREEN) - wh) / 2;
     HWND hwnd = CreateWindowExW(0, wc.lpszClassName, wtitle.c_str(), style, x > 0 ? x : 0, y > 0 ? y : 0, ww, wh, nullptr,
                                 nullptr, inst, nullptr);

@@ -86,6 +86,7 @@ set_target_properties(trainer-stub PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/stubs
     WIN32_EXECUTABLE ON)  # Windows : application graphique, sans console
 if(WIN32)
+    target_sources(trainer-stub PRIVATE resources/trainer.rc)  # icône (remplaçable par trainer)
     target_link_libraries(trainer-stub PRIVATE winmm gdi32 user32)
 endif()
 

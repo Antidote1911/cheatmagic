@@ -205,12 +205,29 @@ int main(int argc, char** argv)
     auto v2 = serializeTrainer(tc);
     back = deserializeTrainer(v2);
     CHECK(back && back->accent == 0xFF4FD8 && back->music == tc.music && back->cheats.size() == 1);
+    tc.bannerW = 3;
+    tc.bannerH = 2;
+    tc.banner.assign(3 * 2 * 4, 0x7F);
+    tc.icons.push_back({48, std::vector<uint8_t>(48 * 48 * 4, 0x11)});
+    tc.icons.push_back({16, std::vector<uint8_t>(16 * 16 * 4, 0x22)}); // seule la 48 px est embarquée
+    v2 = serializeTrainer(tc);
+    back = deserializeTrainer(v2);
+    CHECK(back && back->bannerW == 3 && back->bannerH == 2 && back->banner == tc.banner && back->music == tc.music);
+    CHECK(back && back->icons.size() == 1 && back->icons[0].size == 48 && back->icons[0].bgra == tc.icons[0].bgra);
+    {
+        std::vector<uint8_t> notPe(4096, 0); // un ELF ou un fichier quelconque n'est pas modifié
+        CHECK(patchPeIcons(notPe, tc.icons) == 0);
+    }
+    tc.banner.clear();
+    tc.bannerW = tc.bannerH = 0;
+    tc.icons.clear();
+    v2 = serializeTrainer(tc);
     v2.pop_back(); // charge utile tronquée : refusée
     CHECK(!deserializeTrainer(v2));
     {
         // Les trainers au format v1 (sans musique ni couleur) restent lisibles.
         auto v1 = serializeTrainer(TrainerConfig{"Ancien", "jeu", "", tc.cheats});
-        v1.resize(v1.size() - 8);
+        v1.resize(v1.size() - 8 - 9); // retire les champs v3 (9 octets) puis v2 (8 octets)
         v1[0] = 1;
         back = deserializeTrainer(v1);
         CHECK(back && back->title == "Ancien" && back->cheats.size() == 1 && back->music.empty());
