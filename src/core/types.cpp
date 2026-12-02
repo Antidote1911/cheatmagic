@@ -291,6 +291,13 @@ std::string hexAddress(uint64_t v)
     return s;
 }
 
+bool intFitsType(ValueType t, int64_t v)
+{
+    const size_t bits = fixedSize(t) * 8;
+    if (bits == 0 || bits >= 64) return true;
+    return v >= -(int64_t(1) << (bits - 1)) && v < (int64_t(1) << bits);
+}
+
 std::optional<std::vector<uint8_t>> encodeValue(ValueType t, std::string_view text, bool hex)
 {
     std::vector<uint8_t> out;
@@ -300,7 +307,7 @@ std::optional<std::vector<uint8_t>> encodeValue(ValueType t, std::string_view te
     case ValueType::Int32:
     case ValueType::Int64: {
         auto v = parseInt(text, hex);
-        if (!v) return std::nullopt;
+        if (!v || !intFitsType(t, *v)) return std::nullopt; // pas de troncature silencieuse (300 -> 44)
         out.resize(fixedSize(t));
         std::memcpy(out.data(), &*v, out.size()); // petit-boutiste
         return out;

@@ -91,7 +91,7 @@ public:
     void unregisterSymbol(const std::string& name);
     std::optional<uint64_t> symbol(const std::string& name) const;
 
-    const std::string& lastError() const;
+    std::string lastError() const;
 
     struct Impl;
 

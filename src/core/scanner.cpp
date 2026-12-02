@@ -128,6 +128,13 @@ bool buildMatcher(const ScanParams& p, Matcher& m, std::string* err)
             return fail("Valeur invalide : « " + p.value1 + " »");
         if (scanTypeNeedsTwoValues(p.scan) && !parseOne(p.value2, m.i2, m.d2))
             return fail("Seconde valeur invalide : « " + p.value2 + " »");
+        // Une valeur hors des limites du type serait tronquée et chercherait autre chose.
+        if (!isFloating(p.type)) {
+            if (scanTypeNeedsValue(p.scan) && !intFitsType(p.type, m.i1))
+                return fail("Valeur hors limites pour ce type : « " + p.value1 + " »");
+            if (scanTypeNeedsTwoValues(p.scan) && !intFitsType(p.type, m.i2))
+                return fail("Seconde valeur hors limites pour ce type : « " + p.value2 + " »");
+        }
         m.decimals = decimalsOf(p.value1);
         m.tol = m.decimals < 0 ? 0.0 : 0.5 * std::pow(10.0, -m.decimals);
         return true;
@@ -289,7 +296,9 @@ std::vector<Chunk> buildChunks(const Process& proc, const ScanParams& p, uint32_
         uint64_t b = std::max(r.base, lo), e = std::min(r.end(), hi);
         if (step > 1) b = (b + step - 1) / step * step;
         if (b >= e) continue;
-        for (uint64_t a = b; a < e; a += kChunkSize) out.push_back({a, std::min(kChunkSize, e - a)});
+        // Blocs multiples du pas : sinon un alignement qui ne divise pas 16 Mio se décale d'un bloc à l'autre.
+        const uint64_t chunk = step > 1 ? std::max<uint64_t>(kChunkSize / step * step, step) : kChunkSize;
+        for (uint64_t a = b; a < e; a += chunk) out.push_back({a, std::min(chunk, e - a)});
     }
     return out;
 }
@@ -473,7 +482,8 @@ bool Scanner::firstScan(const ScanParams& p, std::string* err)
     doneBytes_ = 0;
     cancel_ = false;
 
-    if (p.pauseWhileScanning) proc_.suspend();
+    // Ne reprend à la fin que si c'est ce scan qui a mis le jeu en pause.
+    const bool paused = p.pauseWhileScanning && !proc_.isSuspended() && proc_.suspend();
     std::vector<ResultBlock> out(chunks.size());
     dispatch(p.type, [&]<class T>() {
         parallelFor(chunks.size(), [&](size_t i) {
@@ -483,7 +493,7 @@ bool Scanner::firstScan(const ScanParams& p, std::string* err)
             doneBytes_ += chunks[i].size;
         });
     });
-    if (p.pauseWhileScanning) proc_.resume();
+    if (paused) proc_.resume();
 
     if (cancel_) {
         reset();
@@ -529,7 +539,8 @@ bool Scanner::nextScan(const ScanParams& p0, std::string* err)
     doneBytes_ = 0;
     cancel_ = false;
 
-    if (p.pauseWhileScanning) proc_.suspend();
+    // Ne reprend à la fin que si c'est ce scan qui a mis le jeu en pause.
+    const bool paused = p.pauseWhileScanning && !proc_.isSuspended() && proc_.suspend();
     std::vector<ResultBlock> out(blocks_.size());
     dispatch(type_, [&]<class T>() {
         parallelFor(blocks_.size(), [&](size_t i) {
@@ -542,7 +553,7 @@ bool Scanner::nextScan(const ScanParams& p0, std::string* err)
             doneBytes_ += b.dense ? b.mem.size() : b.count * valueSize_;
         });
     });
-    if (p.pauseWhileScanning) proc_.resume();
+    if (paused) proc_.resume();
     if (cancel_) {
         if (err) *err = "Scan annulé (résultats précédents conservés).";
         return false;

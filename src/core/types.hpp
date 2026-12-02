@@ -27,6 +27,8 @@ constexpr bool isFloating(ValueType t) { return t == ValueType::Float || t == Va
 
 // Taille fixe du type, 0 pour les types à longueur variable.
 size_t fixedSize(ValueType t);
+// Vrai si v tient dans le type entier, lu comme signé ou non signé (ex. octet : -128..255).
+bool intFitsType(ValueType t, int64_t v);
 // Identifiant stable (sérialisation) : "int32", "float"...
 const char* valueTypeId(ValueType t);
 // Libellé affiché à l'utilisateur.

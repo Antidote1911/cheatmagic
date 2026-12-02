@@ -33,8 +33,66 @@ static int failures = 0;
 
 static void sleepMs(int ms) { std::this_thread::sleep_for(std::chrono::milliseconds(ms)); }
 
+// Tests sans processus : analyseurs de texte et format des trainers.
+static void unitTests()
+{
+    std::cout << "== Unitaires : motifs, valeurs, expressions, trainer\n";
+    auto pat = parsePattern("48 8B ?? 05 4?");
+    CHECK(pat && pat->size() == 5 && pat->bytes[0] == 0x48 && pat->mask[2] == 0x00 && pat->mask[4] == 0xF0);
+    CHECK(parsePattern("488B??05") && parsePattern("488B??05")->size() == 4);
+    CHECK(!parsePattern("48 8G") && !parsePattern("") && !parsePattern("48 8B0"));
+    CHECK(parsePattern("4") && parsePattern("4")->bytes[0] == 0x04); // un seul chiffre = octet complété à gauche
+
+    CHECK(encodeValue(ValueType::Byte, "255") && encodeValue(ValueType::Byte, "-128"));
+    CHECK(!encodeValue(ValueType::Byte, "300") && !encodeValue(ValueType::Byte, "-129"));
+    CHECK(!encodeValue(ValueType::Int16, "70000") && encodeValue(ValueType::Int16, "FFFF", true));
+    CHECK(encodeValue(ValueType::Int32, "4294967295") && !encodeValue(ValueType::Int32, "4294967296"));
+    CHECK(!encodeValue(ValueType::Int32, "12abc") && !encodeValue(ValueType::Float, "x"));
+
+    std::string e;
+    CHECK(evaluateAddress(nullptr, "1F00+10", &e) == 0x1F10);
+    CHECK(evaluateAddress(nullptr, "#100+8", &e) == 108);
+    SymbolMap syms{{"base", 0x1000}};
+    CHECK(evaluateAddress(nullptr, "base+20", &e, &syms) == 0x1020);
+    CHECK(!evaluateAddress(nullptr, "", &e) && !evaluateAddress(nullptr, "[[", &e) && !evaluateAddress(nullptr, "1+", &e));
+
+    // Charge utile de trainer : valeurs d'énumération forgées et troncatures refusées, jamais de plantage.
+    TrainerConfig tc;
+    tc.processName = "jeu";
+    tc.cheats.push_back({"Vie", HotKey::F1, TrainerAction::SetValue, "jeu+10", ValueType::Int32, "1", false, ""});
+    const auto good = serializeTrainer(tc);
+    CHECK(deserializeTrainer(good).has_value());
+    for (auto [needle, bad] : {std::pair<uint8_t, uint8_t>{1, 99}, {static_cast<uint8_t>(ValueType::Int32), 200}}) {
+        // l'action (1) et le type (2) suivent respectivement la touche et l'adresse
+        auto data = good;
+        size_t pos = needle == 1 ? good.size() - 9 - 8 - 4 - 1 - 4 - 1 - 1 - 4 - 6 - 1 : good.size() - 9 - 8 - 4 - 1 - 4 - 1 - 1;
+        CHECK(data[pos] == needle);
+        data[pos] = bad;
+        CHECK(!deserializeTrainer(data));
+    }
+    bool allRejected = true;
+    for (size_t n = 0; n < good.size(); ++n)
+        if (deserializeTrainer(std::vector<uint8_t>(good.begin(), good.begin() + static_cast<std::ptrdiff_t>(n)))) allRejected = false;
+    CHECK(allRejected);
+    {
+        // Exécutable dont la taille de charge utile annoncée est énorme : pas d'allocation géante.
+        const std::string path = "/tmp/cm_core_test_" + std::to_string(getpid());
+        std::vector<uint8_t> f(64, 0);
+        const uint64_t huge = ~0ull - 3;
+        std::memcpy(f.data() + 48, &huge, 8);
+        std::memcpy(f.data() + 56, "CMTRAIN1", 8);
+        if (FILE* fp = std::fopen(path.c_str(), "wb")) {
+            std::fwrite(f.data(), 1, f.size(), fp);
+            std::fclose(fp);
+        }
+        CHECK(!loadEmbeddedTrainer(path));
+        std::remove(path.c_str());
+    }
+}
+
 int main(int argc, char** argv)
 {
+    unitTests();
     if (argc < 2) {
         std::cerr << "usage: core_test <testgame>\n";
         return 2;
@@ -84,7 +142,7 @@ int main(int argc, char** argv)
     std::cout << "     premier scan : " << sc.count() << " résultats\n";
     for (int i = 0; i < 15 && sc.count() > 1; ++i) {
         int before = readHealth();
-        while (readHealth() == before) sleepMs(20);
+        for (int tries = 0; readHealth() == before && tries < 250; ++tries) sleepMs(20); // 5 s au plus
         p.value1 = std::to_string(readHealth());
         sc.nextScan(p, &err);
         std::cout << "     scan suivant (" << p.value1 << ") : " << sc.count() << " résultats\n";
@@ -173,7 +231,10 @@ int main(int argc, char** argv)
     std::cout << "== Script : NOP de l'instruction d'écriture\n";
     std::string sig, modName;
     auto signature = makeSignature(proc, writer, &modName, &err);
-    CHECK(signature.has_value());
+    if (disassemblerAvailable())
+        CHECK(signature.has_value());
+    else
+        std::cout << "  SAUTÉ signature AOB et script NOP : Capstone absent\n";
     auto ins = disassembleOne(proc, writer);
     if (signature && ins) {
         std::cout << "     signature : " << *signature << " (" << modName << ")\n";

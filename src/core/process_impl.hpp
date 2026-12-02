@@ -14,7 +14,14 @@ struct Process::Impl {
     bool is64 = true;
     bool suspended = false;
     bool opened = false;
+    // lastError peut être écrit (gel, scripts) pendant qu'un autre fil le lit.
+    mutable std::mutex errMtx;
     mutable std::string lastError;
+    void setError(std::string e) const
+    {
+        std::lock_guard lock(errMtx);
+        lastError = std::move(e);
+    }
 
     mutable std::mutex mtx;
     mutable std::vector<ModuleInfo> modCache;

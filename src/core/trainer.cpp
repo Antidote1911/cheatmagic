@@ -137,13 +137,18 @@ std::optional<TrainerConfig> deserializeTrainer(const std::vector<uint8_t>& data
     for (uint32_t i = 0; i < n && r.ok; ++i) {
         TrainerCheat c;
         c.name = r.str();
-        c.key = static_cast<HotKey>(r.u32());
+        const uint32_t rawKey = r.u32();
+        c.key = static_cast<HotKey>(rawKey > 0xFFFF ? 0xFFFF : rawKey);
         c.action = static_cast<TrainerAction>(r.u8());
         c.address = r.str();
         c.type = static_cast<ValueType>(r.u8());
         c.value = r.str();
         c.hex = r.u8() != 0;
         c.script = r.str();
+        // Valeurs d'énumération forgées ou corrompues : refusées.
+        if (hotkeyName(c.key) == "?" || static_cast<uint8_t>(c.action) > static_cast<uint8_t>(TrainerAction::AddValue) ||
+            c.type > ValueType::ByteArray)
+            return std::nullopt;
         cfg.cheats.push_back(std::move(c));
     }
     if (r.ok && version >= 2) {
@@ -189,7 +194,7 @@ bool buildTrainer(const std::string& stubPath, const std::string& outPath, const
     if (stub.size() > 16 && std::memcmp(stub.data() + stub.size() - 8, kMagic, 8) == 0) {
         uint64_t sz = 0;
         std::memcpy(&sz, stub.data() + stub.size() - 16, 8);
-        if (sz + 16 <= stub.size()) stub.resize(stub.size() - 16 - sz);
+        if (sz <= stub.size() - 16) stub.resize(stub.size() - 16 - sz); // sans débordement si sz est énorme
     }
     if (!cfg.icons.empty()) patchPeIcons(stub, cfg.icons); // sans effet sur un stub Linux (ELF)
     auto payload = serializeTrainer(cfg);
@@ -301,7 +306,7 @@ std::optional<TrainerConfig> loadEmbeddedTrainer(const std::string& exePath)
     if (std::memcmp(tail + 8, kMagic, 8) != 0) return std::nullopt;
     uint64_t sz = 0;
     std::memcpy(&sz, tail, 8);
-    if (sz + 16 > total) return std::nullopt;
+    if (sz > total - 16) return std::nullopt; // « sz + 16 » déborderait pour une taille forgée
     std::vector<uint8_t> payload(sz);
     in.seekg(static_cast<std::streamoff>(total - 16 - sz));
     in.read(reinterpret_cast<char*>(payload.data()), static_cast<std::streamsize>(sz));

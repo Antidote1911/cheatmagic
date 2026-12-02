@@ -15,7 +15,11 @@ const std::string& Process::name() const { return d->name; }
 const std::string& Process::path() const { return d->path; }
 bool Process::is64Bit() const { return d->is64; }
 bool Process::isSuspended() const { return d->suspended; }
-const std::string& Process::lastError() const { return d->lastError; }
+std::string Process::lastError() const
+{
+    std::lock_guard lock(d->errMtx);
+    return d->lastError;
+}
 
 std::optional<uint64_t> Process::readPointer(uint64_t address) const
 {

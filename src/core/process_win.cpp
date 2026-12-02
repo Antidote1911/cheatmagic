@@ -93,7 +93,7 @@ bool Process::open(uint32_t pid)
                             PROCESS_SUSPEND_RESUME,
                         FALSE, pid);
     if (!h) {
-        d->lastError = permissionHint();
+        d->setError(permissionHint());
         return false;
     }
     d->handle = h;
@@ -164,7 +164,7 @@ bool Process::write(uint64_t address, const void* buffer, size_t size)
     if (WriteProcessMemory(h, reinterpret_cast<LPVOID>(address), buffer, size, &n) && n == size) return true;
     DWORD old = 0;
     if (!VirtualProtectEx(h, reinterpret_cast<LPVOID>(address), size, PAGE_EXECUTE_READWRITE, &old)) {
-        d->lastError = "VirtualProtectEx a échoué";
+        d->setError("VirtualProtectEx a échoué");
         return false;
     }
     BOOL ok = WriteProcessMemory(h, reinterpret_cast<LPVOID>(address), buffer, size, &n);

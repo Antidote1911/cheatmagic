@@ -129,7 +129,7 @@ bool Process::open(uint32_t pid)
     close();
     std::string dir = "/proc/" + std::to_string(pid);
     if (::access(dir.c_str(), F_OK) != 0) {
-        d->lastError = "Processus introuvable.";
+        d->setError("Processus introuvable.");
         return false;
     }
     d->pid = pid;
@@ -159,7 +159,7 @@ bool Process::open(uint32_t pid)
         d->opened = false;
         if (d->memfd >= 0) ::close(d->memfd);
         d->memfd = -1;
-        d->lastError = permissionHint();
+        d->setError(permissionHint());
         return false;
     }
 
@@ -226,7 +226,7 @@ bool Process::write(uint64_t address, const void* buffer, size_t size)
         ssize_t r = ::pwrite(d->memfd, buffer, size, static_cast<off_t>(address));
         if (r == static_cast<ssize_t>(size)) return true;
     }
-    d->lastError = std::string("Écriture impossible : ") + std::strerror(errno);
+    d->setError(std::string("Écriture impossible : ") + std::strerror(errno));
     return false;
 }
 
