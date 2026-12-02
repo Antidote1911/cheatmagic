@@ -7,6 +7,10 @@ CheatMagic sert à trouver et modifier des valeurs (vie, munitions, or…) dans 
 à remonter jusqu'au code qui les modifie, puis à **générer un petit trainer autonome** (un seul
 exécutable, sans dépendance) qui applique ces cheats par raccourcis clavier.
 
+📖 **[Notice d'utilisation complète](https://antidote1911.github.io/cheatmagic/)** (français / English,
+thème clair ou sombre) : types de scan et de valeur, flottants, options mémoire, pointeurs, vue
+hexadécimale, scripts, trainers, tutoriel pas à pas.
+
 ![Fenêtre principale](docs/main-window.png)
 
 > ⚠️ À utiliser sur vos jeux **solo** uniquement. Tricher en ligne nuit aux autres joueurs et peut

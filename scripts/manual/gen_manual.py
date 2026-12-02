@@ -1,0 +1,423 @@
+import html, sys
+out=[]; toc=[]
+def E(s): return s
+def bi(fr,en,tag='span',cls=''):
+    c=f' class="{cls}"' if cls else ''
+    return f'<{tag}{c} lang="fr">{fr}</{tag}><{tag}{c} lang="en">{en}</{tag}>'
+def p(fr,en): out.append(bi(fr,en,'p'))
+def h2(id,fr,en):
+    toc.append((id,fr,en,2)); out.append(f'</section><section id="{id}"><h2>{bi(fr,en)}</h2>')
+def h3(id,fr,en):
+    toc.append((id,fr,en,3)); out.append(f'<h3 id="{id}">{bi(fr,en)}</h3>')
+def note(kind,fr,en): out.append(f'<div class="note {kind}">{bi(fr,en,"p")}</div>')
+def cell(c): return c if isinstance(c,str) else bi(*c)
+def table(heads,rows,cls=''):
+    out.append(f'<div class="tw"><table class="{cls}"><thead><tr>'+''.join(f'<th>{cell(h)}</th>' for h in heads)+'</tr></thead><tbody>')
+    for r in rows: out.append('<tr>'+''.join(f'<td>{cell(c)}</td>' for c in r)+'</tr>')
+    out.append('</tbody></table></div>')
+def ul(items,ordered=False):
+    t='ol' if ordered else 'ul'
+    out.append(f'<{t}>'+''.join(f'<li>{bi(fr,en)}</li>' for fr,en in items)+f'</{t}>')
+def code(s,cap=None):
+    if cap: out.append(f'<div class="cap">{bi(*cap)}</div>')
+    out.append('<pre><code>'+html.escape(s.strip('\n'))+'</code></pre>')
+def fig(src,fr,en): out.append(f'<figure><img src="{src}" alt="{html.escape(en)}"><figcaption>{bi(fr,en)}</figcaption></figure>')
+def k(s): return f'<kbd>{s}</kbd>'
+def c(s): return f'<code>{html.escape(s)}</code>'
+def ui(fr,en=None):  # libellé d'interface (l'interface est en français)
+    return f'<span class="ui">{fr}</span>' + (f' <span class="gloss">({en})</span>' if en else '')
+
+# ------------------------------------------------------------------ contenu
+h2('intro','Présentation','Overview')
+p("<strong>CheatMagic</strong> est un éditeur de mémoire pour Linux et Windows. Il sert à retrouver une valeur d'un jeu (vie, munitions, or…) dans la mémoire du processus, à la modifier ou la geler, à remonter jusqu'au code qui la modifie, puis à emballer le tout dans un petit <em>trainer</em> autonome.",
+  "<strong>CheatMagic</strong> is a memory editor for Linux and Windows. It finds a game value (health, ammo, gold…) in the process memory, lets you change or freeze it, traces the code that writes it, and finally packs everything into a small standalone <em>trainer</em>.")
+note('warn',"À utiliser sur vos jeux <strong>solo</strong> uniquement. Tricher en ligne nuit aux autres joueurs et les anti-triches détectent ce type d'outil.",
+     "Use it on <strong>single-player</strong> games only. Cheating online hurts other players, and anti-cheat systems detect this kind of tool.")
+note('info',"L'interface de CheatMagic est en français. Dans la version anglaise de cette notice, les libellés sont cités tels qu'ils apparaissent à l'écran, suivis de leur traduction.",
+     "CheatMagic's interface is in French. In this English manual, labels are quoted as they appear on screen, followed by a translation in parentheses.")
+fig('main-window.png',"La fenêtre principale : résultats du scan à gauche, panneau de scan à droite, table de triche en bas.","The main window: scan results on the left, scan panel on the right, cheat table at the bottom.")
+p("Le principe est toujours le même :","The workflow is always the same:")
+ul([("<strong>Ouvrir</strong> le processus du jeu.","<strong>Open</strong> the game process."),
+    ("<strong>Scanner</strong> la mémoire pour une valeur, puis affiner jusqu'à n'avoir que quelques adresses.","<strong>Scan</strong> memory for a value, then narrow down to a handful of addresses."),
+    ("<strong>Ajouter</strong> la bonne adresse à la table, la modifier ou la geler.","<strong>Add</strong> the right address to the table, then edit or freeze it."),
+    ("La rendre <strong>stable</strong> (pointeur ou script) pour qu'elle survive au redémarrage du jeu.","Make it <strong>stable</strong> (pointer or script) so it survives a game restart."),
+    ("<strong>Générer un trainer</strong> si vous voulez un exécutable à part.","<strong>Generate a trainer</strong> if you want a separate executable.")],True)
+
+h2('install','Installation et permissions','Installation and permissions')
+h3('build-linux','Compiler sous Linux','Building on Linux')
+code('''# Arch : sudo pacman -S qt6-base capstone cmake mingw-w64-gcc
+# Debian/Ubuntu : sudo apt install qt6-base-dev libcapstone-dev cmake g++ mingw-w64
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build -j
+./build/cheatmagic''')
+p("Capstone est facultatif (sans lui, pas de désassembleur). MinGW-w64 est facultatif aussi : il sert à produire le stub de trainer Windows depuis Linux.",
+  "Capstone is optional (without it there is no disassembler). MinGW-w64 is optional too: it builds the Windows trainer stub from Linux.")
+h3('build-win','Compiler sous Windows','Building on Windows')
+code('''vcpkg install capstone
+cmake -S . -B build -DCMAKE_TOOLCHAIN_FILE=%VCPKG_ROOT%/scripts/buildsystems/vcpkg.cmake -DCMAKE_PREFIX_PATH=C:/Qt/6.x/msvc2022_64
+cmake --build build --config Release
+windeployqt build/Release/cheatmagic.exe''')
+h3('perms','Accès à la mémoire des autres processus','Access to other processes\' memory')
+p("Sous Linux, le réglage par défaut (Yama <code>ptrace_scope=1</code>) n'autorise un programme à lire que la mémoire de ses propres enfants. Quatre façons de faire, au choix :",
+  "On Linux, the default setting (Yama <code>ptrace_scope=1</code>) only lets a program read the memory of its own children. Pick one of four options:")
+table([("Méthode","Method"),("Commande","Command"),("Remarque","Notes")],[
+ [("Capacité sur le binaire","Capability on the binary"),c("sudo setcap cap_sys_ptrace=eip build/cheatmagic"),("Recommandé. À refaire après chaque recompilation.","Recommended. Redo after every rebuild.")],
+ [("Lancer en root","Run as root"),c("sudo ./build/cheatmagic"),("Simple, mais toute l'interface tourne en root.","Simple, but the whole UI runs as root.")],
+ [("Désactiver la restriction","Disable the restriction"),c("echo 0 | sudo tee /proc/sys/kernel/yama/ptrace_scope"),("Vaut pour tout le système, jusqu'au redémarrage.","System-wide, until reboot.")],
+ [("Lancer le jeu depuis CheatMagic","Start the game from CheatMagic"),ui("Processus › Lancer un exécutable…","Process › Launch an executable"),("Le jeu devient un enfant de CheatMagic : aucun droit particulier.","The game becomes a child of CheatMagic: no special rights needed.")]])
+p("Sous Windows, lancez CheatMagic en administrateur si le jeu tourne lui-même avec des droits élevés.",
+  "On Windows, run CheatMagic as administrator if the game itself runs elevated.")
+h3('cli','Ligne de commande','Command line')
+code('''cheatmagic [--pid PID] [table.cmt | table.ct]
+
+./build/cheatmagic --pid $(pgrep -n testgame) examples/testgame.cmt''')
+
+h2('process','Ouvrir un processus','Opening a process')
+ul([(f"{ui('Processus › Ouvrir un processus…')} ou {k('Ctrl')}+{k('P')} : liste filtrable par nom, PID ou chemin.", f"{ui('Processus › Ouvrir un processus…','Process › Open a process')} or {k('Ctrl')}+{k('P')}: a list you can filter by name, PID or path."),
+    (f"{ui('Processus › Lancer un exécutable…')} : démarre le jeu depuis CheatMagic. Un <code>.exe</code> est lancé avec Wine sous Linux.", f"{ui('Processus › Lancer un exécutable…','Launch an executable')}: starts the game from CheatMagic. On Linux a <code>.exe</code> is started through Wine."),
+    (f"{ui('Processus › Mettre en pause')} ou {k('Ctrl')}+{k('Shift')}+{k('P')} : fige le jeu (utile pour scanner une valeur qui bouge vite). Le même raccourci le relance.", f"{ui('Processus › Mettre en pause','Pause')} or {k('Ctrl')}+{k('Shift')}+{k('P')}: freezes the game (handy when a value changes fast). The same shortcut resumes it."),
+    (f"{ui('Processus › Détacher')} : lâche le jeu sans le fermer.", f"{ui('Processus › Détacher','Detach')}: lets go of the game without closing it.")])
+p("Les jeux Windows lancés par Wine ou Proton sont reconnus : CheatMagic affiche le nom du <code>.exe</code> et son architecture (32 ou 64 bits). La barre du haut rappelle le processus attaché, son PID et s'il est en pause.",
+  "Windows games running under Wine or Proton are recognised: CheatMagic shows the <code>.exe</code> name and its architecture (32 or 64-bit). The top bar shows the attached process, its PID and whether it is paused.")
+
+h2('scan','Le scanner','The scanner')
+p("Le scanner cherche dans la mémoire du jeu toutes les adresses qui contiennent ce que vous demandez. Un premier scan en trouve souvent des milliers ; on affine ensuite en faisant changer la valeur dans le jeu.",
+  "The scanner searches the game's memory for every address holding what you ask for. A first scan often returns thousands of hits; you then narrow them down by making the value change in the game.")
+ul([(f"Choisissez le {ui('Type de valeur')} et le {ui('Type de scan')}, tapez la valeur, cliquez {ui('Premier scan')}.", f"Pick the {ui('Type de valeur','Value type')} and the {ui('Type de scan','Scan type')}, enter the value, click {ui('Premier scan','First scan')}."),
+    ("Retournez dans le jeu et faites changer la valeur (prenez un coup, dépensez de l'or…).","Go back to the game and make the value change (take a hit, spend gold…)."),
+    (f"Tapez la nouvelle valeur et cliquez {ui('Scan suivant')}. Seules les adresses qui correspondent encore sont gardées.", f"Enter the new value and click {ui('Scan suivant','Next scan')}. Only addresses that still match are kept."),
+    ("Répétez jusqu'à obtenir quelques résultats, puis double-cliquez sur une ligne pour l'ajouter à la table.","Repeat until a few results remain, then double-click a row to add it to the table.")],True)
+table([("Bouton","Button"),("Rôle","What it does")],[
+ [ui("Premier scan","First scan"),("Lance une nouvelle recherche dans toute la mémoire choisie. Devient « Nouveau scan » ensuite, pour repartir de zéro.","Starts a fresh search over the selected memory. Becomes “Nouveau scan” (New scan) afterwards, to start over.")],
+ [ui("Scan suivant","Next scan"),("Filtre les résultats actuels avec une nouvelle condition.","Filters the current results with a new condition.")],
+ [ui("Annuler le scan","Undo scan"),("Revient aux résultats d'avant le dernier « Scan suivant » (un seul niveau).","Goes back to the results before the last “Next scan” (one level).")],
+ [ui("Stop"),("Interrompt un scan en cours. Les résultats précédents sont conservés.","Interrupts a running scan. Previous results are kept.")]])
+note('tip',"La liste n'affiche que les premiers résultats quand il y en a trop ; le compteur « Trouvés » donne le total réel. La colonne de valeur se met à jour en direct : une adresse dont la valeur suit ce que vous voyez dans le jeu est un bon candidat.",
+     "The list only shows the first results when there are too many; the “Trouvés” (Found) counter gives the real total. The value column refreshes live: an address whose value tracks what you see in the game is a good candidate.")
+
+h2('valuetypes','Type de valeur','Value type')
+p("Le type dit comment interpréter les octets en mémoire. Si vous ne savez pas, commencez par <strong>4 octets</strong> : c'est le cas le plus courant pour les entiers. Une valeur affichée avec des décimales, ou une barre de vie, est souvent un <strong>Float</strong>.",
+  "The type tells how to interpret the bytes in memory. When in doubt, start with <strong>4 octets</strong> (4 bytes): it is the most common size for integers. A value shown with decimals, or a health bar, is often a <strong>Float</strong>.")
+table([("Type","Type"),("Taille","Size"),("Valeurs acceptées","Accepted values"),("Usage typique","Typical use"),("Exemple de saisie","Example input")],[
+ [ui("Octet","Byte"),"1",("−128 à 255","−128 to 255"),("Drapeaux, petits compteurs, niveau de difficulté","Flags, small counters, difficulty level"),c("3")],
+ [ui("2 octets","2 bytes"),"2",("−32 768 à 65 535","−32,768 to 65,535"),("Vieux jeux, objets en inventaire","Older games, inventory counts"),c("999")],
+ [ui("4 octets","4 bytes"),"4",("−2 147 483 648 à 4 294 967 295","−2,147,483,648 to 4,294,967,295"),("Vie, munitions, or, score : le choix par défaut","Health, ammo, gold, score: the default choice"),c("1500")],
+ [ui("8 octets","8 bytes"),"8",("entier 64 bits","64-bit integer"),("Grosses sommes d'argent, expérience, identifiants","Large amounts of money, experience, IDs"),c("12000000000")],
+ [ui("Float"),"4",("décimal simple précision","single-precision decimal"),("Barres de vie, positions, vitesses, minuteries","Health bars, positions, speeds, timers"),c("87.5")],
+ [ui("Double"),"8",("décimal double précision","double-precision decimal"),("Moteurs récents, jeux en JavaScript / C# / Lua","Recent engines, JavaScript / C# / Lua games"),c("1234.25")],
+ [ui("Texte","Text"),("variable","variable"),("UTF-8 / ASCII","UTF-8 / ASCII"),("Nom du personnage, textes d'interface","Character name, UI strings"),c("Héros")],
+ [ui("Texte Unicode","Unicode text"),("variable","variable"),("UTF-16","UTF-16"),("Textes des jeux Windows","Strings in Windows games"),c("Hero")],
+ [ui("Tableau d'octets","Array of bytes"),("variable","variable"),("octets hexa, jokers","hex bytes, wildcards"),("Retrouver une instruction ou une structure (signature AOB)","Locating an instruction or a structure (AOB signature)"),c("48 8B ?? 05 4?")]])
+note('info',f"Les entiers acceptent une valeur signée ou non signée. Une valeur hors limites est <strong>refusée</strong> : taper 300 en Octet affiche une erreur au lieu de chercher autre chose. Cochez {ui('Hexa')} pour saisir en hexadécimal (<code>FF</code> au lieu de <code>255</code>).",
+     f"Integers accept a signed or an unsigned value. An out-of-range value is <strong>rejected</strong>: entering 300 as a Byte reports an error instead of searching for something else. Tick {ui('Hexa','Hex')} to type hexadecimal (<code>FF</code> instead of <code>255</code>).")
+h3('text','Texte','Text')
+p(f"La case {ui('Sensible à la casse')} décide si « hero » retrouve aussi « HERO ». Pour modifier un texte dans la table, la nouvelle valeur ne doit pas dépasser la longueur prévue à l'origine, sinon vous écrasez ce qui suit en mémoire.",
+  f"The {ui('Sensible à la casse','Case sensitive')} box decides whether “hero” also finds “HERO”. When editing a string from the table, the new value must not be longer than the original, otherwise you overwrite whatever follows in memory.")
+h3('aob','Tableau d\'octets (AOB)','Array of bytes (AOB)')
+table([("Écriture","Syntax"),("Signification","Meaning")],[
+ [c("48 8B 05"),("Trois octets exacts","Three exact bytes")],
+ [c("48 8B ?? 05")+" · "+c("48 8B * 05"),("<code>??</code> ou <code>*</code> : n'importe quel octet","<code>??</code> or <code>*</code>: any byte")],
+ [c("4? ?F"),("Joker sur un demi-octet : <code>40</code> à <code>4F</code>, puis tout octet finissant par F","Half-byte wildcard: <code>40</code> to <code>4F</code>, then any byte ending in F")],
+ [c("488B??05"),("Forme compacte, sans espaces","Compact form, no spaces")]])
+
+h2('scantypes','Type de scan','Scan type')
+p("Certains types ne servent qu'au premier scan, d'autres comparent avec le scan précédent et ne sont donc proposés qu'ensuite.",
+  "Some types are for the first scan only; others compare with the previous scan and are therefore offered only afterwards.")
+table([("Type de scan","Scan type"),("Quand","When"),("Garde les adresses dont la valeur…","Keeps addresses whose value…"),("Exemple","Example")],[
+ [ui("Valeur exacte","Exact value"),("1er et suivants","first & next"),("est égale à la valeur saisie","equals the entered value"),("Vie affichée 100 → tapez <code>100</code>","Health shows 100 → type <code>100</code>")],
+ [ui("Plus grande que…","Greater than"),("1er et suivants","first & next"),("est strictement supérieure","is strictly greater"),("Or « plus de 5000 » → <code>5000</code>","Gold “over 5000” → <code>5000</code>")],
+ [ui("Plus petite que…","Less than"),("1er et suivants","first & next"),("est strictement inférieure","is strictly smaller"),("Minuterie sous 60 → <code>60</code>","Timer under 60 → <code>60</code>")],
+ [ui("Entre … et …","Between"),("1er et suivants","first & next"),("est dans l'intervalle, bornes comprises","lies in the range, bounds included"),("Barre de vie « à peu près à moitié » → <code>40</code> et <code>60</code>","Health bar “about half” → <code>40</code> and <code>60</code>")],
+ [ui("Valeur initiale inconnue","Unknown initial value"),("1er seulement","first only"),("— tout est gardé, pour comparer ensuite","— everything is kept, to compare later"),("Barre de vie sans chiffre","Health bar with no number")],
+ [ui("A augmenté","Increased"),("suivants","next"),("est plus grande qu'au scan précédent","is greater than at the previous scan"),("Vous venez de ramasser de l'or","You just picked up gold")],
+ [ui("A augmenté de…","Increased by"),("suivants","next"),("a augmenté exactement de la valeur saisie","went up by exactly the entered amount"),("+50 d'expérience → <code>50</code>","+50 experience → <code>50</code>")],
+ [ui("A diminué","Decreased"),("suivants","next"),("est plus petite qu'au scan précédent","is smaller than at the previous scan"),("Vous venez de prendre un coup","You just took a hit")],
+ [ui("A diminué de…","Decreased by"),("suivants","next"),("a baissé exactement de la valeur saisie","went down by exactly the entered amount"),("Un tir consomme 3 balles → <code>3</code>","A shot uses 3 bullets → <code>3</code>")],
+ [ui("A changé","Changed"),("suivants","next"),("est différente du scan précédent","differs from the previous scan"),("La valeur a bougé, sens inconnu","The value moved, direction unknown")],
+ [ui("N'a pas changé","Unchanged"),("suivants","next"),("est identique au scan précédent","is the same as at the previous scan"),("Vous n'avez rien fait : élimine le bruit","You did nothing: removes noise")]])
+h3('unknown','Chercher une valeur que l\'on ne voit pas','Finding a value you cannot see')
+p("Quand le jeu ne montre aucun chiffre (barre de vie, endurance, position), on procède par élimination :",
+  "When the game shows no number (health bar, stamina, position), proceed by elimination:")
+ul([(f"{ui('Valeur initiale inconnue')} en {ui('Float')} (ou 4 octets), {ui('Premier scan')}.", f"{ui('Valeur initiale inconnue','Unknown initial value')} as {ui('Float')} (or 4 bytes), {ui('Premier scan','First scan')}."),
+    (f"Perdez un peu de vie → {ui('A diminué')}.", f"Lose some health → {ui('A diminué','Decreased')}."),
+    (f"Ne faites rien quelques secondes → {ui('N' + chr(39) + 'a pas changé')}. Faites-le plusieurs fois : c'est ce qui élimine le plus.", f"Do nothing for a few seconds → {ui('N' + chr(39) + 'a pas changé','Unchanged')}. Do it several times: this removes the most."),
+    (f"Soignez-vous → {ui('A augmenté')}. Alternez jusqu'à n'avoir que quelques adresses.", f"Heal → {ui('A augmenté','Increased')}. Alternate until a few addresses remain.")],True)
+note('info',"Un scan « valeur inconnue » garde une copie de toute la mémoire scannée. Au-delà de 512 Mio, CheatMagic la place dans des fichiers temporaires (<code>~/.cache/cheatmagic</code>, ou le dossier donné par <code>CHEATMAGIC_TMPDIR</code>) au lieu de la RAM ; la barre d'état l'indique. Ces fichiers disparaissent seuls. Pour aller plus vite, restreignez le scan à un module ou à une plage.",
+     "An “unknown value” scan keeps a copy of all scanned memory. Above 512 MiB, CheatMagic stores it in temporary files (<code>~/.cache/cheatmagic</code>, or the folder given by <code>CHEATMAGIC_TMPDIR</code>) instead of RAM; the status bar says so. These files vanish on their own. To go faster, restrict the scan to a module or a range.")
+
+h2('floats','Flottants : arrondi, tronqué, exact','Floats: rounded, truncated, exact')
+p(f"Un nombre à virgule n'est presque jamais stocké tel qu'il est affiché : le jeu montre <code>87.5</code> alors que la mémoire contient <code>87.4962</code>. Le réglage {ui('Flottants')} dit comment comparer, en se basant sur le <strong>nombre de décimales que vous tapez</strong>.",
+  f"A decimal number is almost never stored the way it is displayed: the game shows <code>87.5</code> while memory holds <code>87.4962</code>. The {ui('Flottants','Floats')} setting says how to compare, based on the <strong>number of decimals you type</strong>.")
+table([("Mode","Mode"),("Règle","Rule"),("Vous tapez","You type"),("Trouvé","Matches"),("Pas trouvé","Does not match")],[
+ [ui("Arrondi (par défaut)","Rounded, default"),("la valeur arrondie à ce nombre de décimales donne ce que vous avez tapé","the value rounded to that many decimals gives what you typed"),c("87.5"),"87.46 … 87.54","87.44 · 87.56"],
+ [ui("Arrondi","Rounded"),"",c("87"),"86.5 … 87.5","86.4 · 87.6"],
+ [ui("Tronqué","Truncated"),("on coupe les décimales en trop, sans arrondir","extra decimals are cut off, no rounding"),c("87.5"),"87.50 … 87.59","87.49 · 87.60"],
+ [ui("Tronqué","Truncated"),"",c("87"),"87.0 … 87.99","86.99 · 88.0"],
+ [ui("Exact"),("égalité stricte, bit pour bit","strict equality, bit for bit"),c("87.5"),"87.5","87.5000001"]])
+ul([("<strong>Arrondi</strong> convient à presque tout : gardez-le par défaut.","<strong>Rounded</strong> suits almost everything: keep it as the default."),
+    ("<strong>Tronqué</strong> quand le jeu affiche un entier en coupant les décimales (une vie de 87,9 affichée « 87 »).","<strong>Truncated</strong> when the game shows an integer by cutting decimals (87.9 health displayed as “87”)."),
+    ("<strong>Exact</strong> pour les valeurs rondes que vous avez vous-même écrites (1.0, 0.5, 100.0).","<strong>Exact</strong> for round values you wrote yourself (1.0, 0.5, 100.0).")])
+note('tip',"Le séparateur décimal peut être un point ou une virgule. Si une valeur affichée « 100 » reste introuvable en 4 octets, essayez Float puis Double : beaucoup de jeux stockent leurs entiers apparents en flottant.",
+     "The decimal separator can be a dot or a comma. If a value shown as “100” cannot be found as 4 bytes, try Float then Double: many games store apparent integers as floating point.")
+
+h2('memory','Options du scan mémoire','Memory scan options')
+p(f"Le panneau {ui('Options du scan mémoire')} limite <em>où</em> chercher. Bien réglé, il rend les scans plus rapides et les résultats plus propres.",
+  f"The {ui('Options du scan mémoire','Memory scan options')} panel limits <em>where</em> to search. Set well, it makes scans faster and results cleaner.")
+table([("Option","Option"),("Effet","Effect"),("Conseil","Advice")],[
+ [ui("Module"),("Ne scanne que la mémoire d'un module (l'exécutable ou une bibliothèque). « tous les modules et la mémoire » = pas de restriction.","Scans only one module's memory (the executable or a library). “tous les modules et la mémoire” = no restriction."),("Très utile pour chercher du code (AOB) ou des variables globales. Les données de partie vivent en général dans le tas, hors modules.","Great for code (AOB) or global variables. Game-state data usually lives on the heap, outside modules.")],
+ [ui("Plage","Range"),("Adresses de début et de fin, en hexadécimal.","Start and end addresses, in hexadecimal."),("Laissez par défaut sauf si vous connaissez la zone.","Leave the defaults unless you know the area.")],
+ [ui("Inscriptible","Writable"),("Coché : seulement la mémoire modifiable. Décoché : seulement la mémoire en lecture seule. Grisé : indifférent.","Ticked: writable memory only. Unticked: read-only memory only. Greyed: either."),("Coché pour des valeurs de jeu (défaut). Grisé ou décoché pour chercher du code ou des constantes.","Ticked for game values (default). Greyed or unticked when looking for code or constants.")],
+ [ui("Exécutable","Executable"),("Même principe, pour la mémoire qui contient du code.","Same idea, for memory containing code."),("Coché pour une recherche de signature AOB. Grisé par défaut.","Ticked for an AOB signature search. Greyed by default.")],
+ [ui("Scan rapide, alignement","Fast scan, alignment"),("Ne teste que les adresses multiples de l'alignement. « auto » = la taille du type (4 pour 4 octets).","Tests only addresses that are multiples of the alignment. “auto” = the type size (4 for 4 bytes)."),("À garder : les compilateurs alignent les valeurs. Décochez (ou mettez 1) si une valeur reste introuvable, par exemple dans une structure compactée.","Keep it: compilers align values. Untick (or set 1) if a value cannot be found, e.g. in a packed structure.")],
+ [ui("Mettre le jeu en pause pendant le scan","Pause the game while scanning"),("Fige le jeu le temps du scan, puis le relance. Si vous l'aviez mis en pause vous-même, il reste en pause.","Freezes the game for the duration of the scan, then resumes it. If you paused it yourself, it stays paused."),("Pour les valeurs qui changent sans arrêt (minuterie, position).","For values that never stop changing (timer, position).")]])
+
+h2('table','La table de triche','The cheat table')
+p("La table du bas garde les adresses qui vous intéressent. Chaque ligne a une description, une adresse (ou une expression), un type et la valeur lue en direct.",
+  "The bottom table keeps the addresses you care about. Each row has a description, an address (or an expression), a type and the value read live.")
+table([("Action","Action"),("Comment","How")],[
+ [("Ajouter depuis un scan","Add from a scan"),("Double-clic sur un résultat, ou clic droit › « Ajouter à la table ».","Double-click a result, or right-click › “Ajouter à la table” (Add to table).")],
+ [("Ajouter à la main","Add by hand"),(f"{ui('Ajouter une adresse…')} : description, adresse ou expression, type, longueur pour les textes.",f"{ui('Ajouter une adresse…','Add an address')}: description, address or expression, type, length for strings.")],
+ [("Modifier la valeur","Change the value"),("Double-clic sur la valeur, ou clic droit › « Modifier la valeur… ». Fonctionne sur plusieurs lignes sélectionnées.","Double-click the value, or right-click › “Modifier la valeur…” (Change value). Works on several selected rows.")],
+ [("Geler","Freeze"),(f"Cochez {ui('Actif')} (ou {k('Espace')}) : CheatMagic réécrit la valeur en continu.",f"Tick {ui('Actif','Active')} (or {k('Space')}): CheatMagic keeps rewriting the value.")],
+ [("Supprimer","Delete"),(k('Suppr'),k('Del'))],
+ [("Réordonner","Reorder"),("Clic droit › Monter / Descendre.","Right-click › Monter / Descendre (Move up / down).")],
+ [("Afficher en hexadécimal","Show as hex"),("Clic droit › « Afficher en hexadécimal ».","Right-click › “Afficher en hexadécimal”.")],
+ [("Changer le type ou l'adresse","Change type or address"),("Clic droit › Type, ou « Modifier l'adresse ».","Right-click › Type, or “Modifier l'adresse” (Edit address).")]])
+h3('freeze','Modes de gel','Freeze modes')
+table([("Mode","Mode"),("Comportement","Behaviour"),("Exemple","Example")],[
+ [ui("Gel normal","Normal freeze"),("La valeur est maintenue telle quelle.","The value is held as is."),("Vie bloquée à 100.","Health locked at 100.")],
+ [ui("Autoriser les hausses","Allow increases"),("La valeur peut monter, jamais descendre.","The value may go up, never down."),("L'or ne se dépense plus mais continue de s'accumuler.","Gold is never spent but keeps piling up.")],
+ [ui("Autoriser les baisses","Allow decreases"),("La valeur peut descendre, jamais monter.","The value may go down, never up."),("Un compteur d'alerte ou une minuterie qui ne peut que baisser.","An alert meter or a timer that can only go down.")]])
+h3('files','Enregistrer et importer','Saving and importing')
+p(f"{ui('Fichier › Enregistrer')} écrit une table <code>.cmt</code> (JSON lisible). {ui('Fichier › Ouvrir une table…')} lit aussi les tables Cheat Engine <code>.ct</code> : adresses, pointeurs, types et groupes sont repris ; les scripts Lua et l'assembleur d'injection ne le sont pas. Si le processus nommé dans la table tourne déjà, CheatMagic propose de s'y attacher.",
+  f"{ui('Fichier › Enregistrer','File › Save')} writes a <code>.cmt</code> table (readable JSON). {ui('Fichier › Ouvrir une table…','File › Open a table')} also reads Cheat Engine <code>.ct</code> tables: addresses, pointers, types and groups are imported; Lua scripts and code-injection assembly are not. If the process named in the table is already running, CheatMagic offers to attach to it.")
+
+h2('expr','Expressions d\'adresse','Address expressions')
+p("Partout où une adresse est attendue (table, visualiseur, scripts, trainer), vous pouvez écrire une expression. Elle est recalculée à chaque lecture.",
+  "Wherever an address is expected (table, viewer, scripts, trainer), you can write an expression. It is re-evaluated on every read.")
+table([("Expression","Expression"),("Signification","Meaning")],[
+ [c("7FF6A1B2C3D4"),("Adresse brute, en hexadécimal. Change à chaque lancement du jeu.","Raw address, in hexadecimal. Changes on every game start.")],
+ [c("game.exe+1F00"),("Début du module <code>game.exe</code> plus 0x1F00. Stable d'un lancement à l'autre.","Start of module <code>game.exe</code> plus 0x1F00. Stable across runs.")],
+ [c('"libfoo.so.6"+10'),("Guillemets pour un nom de module contenant des points ou des tirets.","Quotes for a module name containing dots or dashes.")],
+ [c("[game.exe+10]"),("Les crochets lisent le pointeur stocké à cette adresse.","Brackets read the pointer stored at that address.")],
+ [c("[[game.exe+10]+28]+8"),("Chaîne de pointeurs : lire, ajouter 0x28, lire, ajouter 8.","Pointer chain: read, add 0x28, read, add 8.")],
+ [c("#100"),("Nombre décimal (100) : tout le reste est en hexadécimal.","Decimal number (100): everything else is hexadecimal.")],
+ [c("monSymbole+4"),("Symbole enregistré par un script (<code>registersymbol</code>).","Symbol registered by a script (<code>registersymbol</code>).")]])
+
+h2('pointers','Pointeurs','Pointers')
+p("L'adresse trouvée par un scan n'est valable que pour cette partie : au prochain lancement, le jeu range ses données ailleurs. Un <strong>chemin de pointeurs</strong> part d'un endroit fixe (un module) et suit des pointeurs jusqu'à la valeur ; lui reste valable.",
+  "The address found by a scan is only valid for this session: on the next start the game puts its data elsewhere. A <strong>pointer path</strong> starts from a fixed place (a module) and follows pointers down to the value; it stays valid.")
+code('''game.exe+4060  ──►  0x55D0A1C2E000        (objet « Partie »)
+                       +28  ──►  0x55D0A1C31F40   (objet « Joueur »)
+                                    +10  =  vie
+
+expression :  [[game.exe+4060]+28]+10''')
+h3('ptrscan','Lancer un scan de pointeurs','Running a pointer scan')
+ul([(f"Clic droit sur l'adresse dans la table › {ui('Scan de pointeurs pour cette adresse…')} (ou {ui('Outils › Scan de pointeurs…')}).", f"Right-click the address in the table › {ui('Scan de pointeurs pour cette adresse…','Pointer scan for this address')} (or {ui('Outils › Scan de pointeurs…','Tools › Pointer scan')})."),
+    (f"Réglez les paramètres ci-dessous, puis {ui('Lancer le scan')}.", f"Set the parameters below, then {ui('Lancer le scan','Start scan')}."),
+    ("Les chemins les plus courts sont listés en premier. Double-cliquez sur un chemin pour l'ajouter à la table.","Shortest paths are listed first. Double-click a path to add it to the table.")],True)
+table([("Paramètre","Parameter"),("Défaut","Default"),("Rôle","Purpose")],[
+ [ui("Adresse cible","Target address"),"—",("L'adresse actuelle de la valeur.","The value's current address.")],
+ [ui("Niveau max","Max level"),"5",("Nombre maximal de pointeurs à enchaîner (1 à 10). Plus c'est grand, plus il y a de chemins et plus c'est long.","Maximum number of pointers to chain (1 to 10). Higher means more paths and a longer scan.")],
+ [ui("Décalage max (hexa)","Max offset, hex"),"1000",("Distance maximale entre un pointeur et l'adresse visée. Augmentez (2000, 4000) pour les grosses structures.","Largest distance between a pointer and the address it leads to. Raise it (2000, 4000) for big structures.")],
+ [ui("Résultats max","Max results"),"200000",("Arrête la recherche au-delà.","Stops the search beyond this.")],
+ [ui("Modules de base","Base modules"),("tous","all"),("Limite les points de départ, par exemple à <code>game.exe</code>.","Restricts starting points, e.g. to <code>game.exe</code>.")]])
+h3('ptrfilter','Trier les bons chemins','Sorting out the good paths')
+p("Un scan renvoie souvent des milliers de chemins, dont beaucoup ne tiennent que par hasard. Pour ne garder que les vrais :",
+  "A scan often returns thousands of paths, many of which only hold by chance. To keep the real ones:")
+ul([(f"{ui('Enregistrer…')} la liste (fichier <code>.ptr</code>).", f"{ui('Enregistrer…','Save')} the list (<code>.ptr</code> file)."),
+    ("Fermez et relancez le jeu, retrouvez la valeur par un scan normal.","Close and restart the game, find the value again with a normal scan."),
+    (f"{ui('Charger…')} la liste, puis {ui('Filtrer : pointe vers…')} avec la nouvelle adresse : seuls les chemins qui y mènent encore sont gardés.", f"{ui('Charger…','Load')} the list, then {ui('Filtrer : pointe vers…','Filter: points to')} with the new address: only paths that still lead there are kept."),
+    ("Recommencez une ou deux fois. Préférez ensuite un chemin court partant de l'exécutable du jeu.","Repeat once or twice. Then prefer a short path starting from the game executable.")],True)
+
+h2('watch','Qu\'est-ce qui écrit à cette adresse ?','What writes to this address?')
+p(f"Clic droit sur une ligne de la table › {ui('Qu' + chr(39) + 'est-ce qui écrit à cette adresse ?')} pose un point d'arrêt <strong>matériel</strong> sur l'adresse. {ui('Qu' + chr(39) + 'est-ce qui accède à cette adresse ?')} fait de même pour les lectures et les écritures.",
+  f"Right-click a table row › {ui('Qu' + chr(39) + 'est-ce qui écrit à cette adresse ?','What writes to this address?')} sets a <strong>hardware</strong> breakpoint on the address. {ui('Qu' + chr(39) + 'est-ce qui accède à cette adresse ?','What accesses this address?')} does the same for reads and writes.")
+ul([("Jouez pour provoquer l'écriture (prenez un coup). Chaque instruction qui touche l'adresse apparaît avec son nombre de passages.","Play to trigger the write (take a hit). Each instruction touching the address shows up with its hit count."),
+    ("Sélectionnez une ligne pour voir les registres au dernier passage : utile pour repérer le registre qui pointe sur la structure du joueur.","Select a row to see the registers at the last hit: useful to spot the register pointing to the player structure."),
+    (f"{ui('Voir dans le désassembleur')} ouvre le code autour de l'instruction.", f"{ui('Voir dans le désassembleur','Show in disassembler')} opens the code around the instruction."),
+    (f"{ui('Créer un script NOP')} ajoute à la table un script qui neutralise l'instruction : la vie ne baisse plus.", f"{ui('Créer un script NOP','Create NOP script')} adds a script to the table that disables the instruction: health no longer drops."),
+    (f"{ui('Arrêter')} retire le point d'arrêt. Le jeu continue normalement.", f"{ui('Arrêter','Stop')} removes the breakpoint. The game carries on normally.")])
+note('warn',"Neutraliser une instruction touche tout ce qui passe par elle. Si le même code gère la vie des ennemis, ils deviennent invincibles aussi : c'est le signe qu'il faut plutôt geler la valeur par pointeur.",
+     "Disabling an instruction affects everything that goes through it. If the same code handles enemy health, they become invincible too: a sign you should freeze the value through a pointer instead.")
+note('info',"Sous Linux, ces fonctions passent par ptrace : il faut les mêmes droits que pour lire la mémoire, et un seul débogueur peut être attaché à un processus à la fois.",
+     "On Linux these features use ptrace: they need the same rights as reading memory, and only one debugger can be attached to a process at a time.")
+
+h2('viewer','Visualiseur mémoire','Memory viewer')
+p(f"{ui('Outils › Visualiseur mémoire')} ou {k('Ctrl')}+{k('M')}. La fenêtre réunit un éditeur hexadécimal et un désassembleur. Le champ {ui('Aller à')} accepte une adresse ou une expression.",
+  f"{ui('Outils › Visualiseur mémoire','Tools › Memory viewer')} or {k('Ctrl')}+{k('M')}. The window combines a hex editor and a disassembler. The {ui('Aller à','Go to')} field takes an address or an expression.")
+fig('memory-viewer.png',"Le visualiseur mémoire : désassembleur en haut, éditeur hexadécimal en bas.","The memory viewer: disassembler at the top, hex editor at the bottom.")
+h3('hex','Vue hexadécimale','Hex view')
+ul([("Chaque ligne montre 16 octets, en hexadécimal à gauche et en texte à droite. La barre d'état donne la région mémoire et ses droits.","Each row shows 16 bytes, hex on the left and text on the right. The status bar shows the memory region and its permissions."),
+    ("Déplacez le curseur avec les flèches, Page préc. / Page suiv.","Move the cursor with the arrow keys, Page Up / Page Down."),
+    ("Tapez des chiffres hexadécimaux pour <strong>écrire directement</strong> dans la mémoire du jeu. Les octets que vous avez modifiés s'affichent en rouge.","Type hex digits to <strong>write straight</strong> into the game's memory. Bytes you changed are shown in red."),
+    ("Clic droit : ajouter l'adresse à la table, lancer « Qu'est-ce qui écrit / accède », copier l'adresse ou 16 octets.","Right-click: add the address to the table, start “What writes / accesses”, copy the address or 16 bytes."),
+    ("Depuis la table : clic droit › « Parcourir cette zone mémoire » ouvre le visualiseur sur l'adresse. Les valeurs voisines d'une valeur connue (vie max, mana, munitions) sont souvent juste à côté.","From the table: right-click › “Parcourir cette zone mémoire” (Browse this memory region) opens the viewer at the address. Values related to a known one (max health, mana, ammo) are often right next to it.")])
+h3('disasm','Désassembleur','Disassembler')
+p("Le désassembleur (x86 et x64, via Capstone) montre le code du jeu. Le menu contextuel propose :","The disassembler (x86 and x64, through Capstone) shows the game's code. The context menu offers:")
+table([("Commande","Command"),("Effet","Effect")],[
+ [ui("Suivre le saut / l'appel","Follow jump / call"),("Va à la destination d'un <code>jmp</code> ou d'un <code>call</code>. Retour arrière pour revenir.","Goes to the target of a <code>jmp</code> or <code>call</code>. Backspace to return.")],
+ [ui("Remplacer par des NOP","Replace with NOPs"),("Neutralise l'instruction tout de suite (non enregistré dans la table).","Disables the instruction right away (not saved in the table).")],
+ [ui("Restaurer le code d'origine","Restore original code"),("Annule vos NOP.","Undoes your NOPs.")],
+ [ui("Créer une signature AOB / un script NOP…","Create AOB signature / NOP script"),("Calcule une signature unique et propose d'en faire un script.","Computes a unique signature and offers to turn it into a script.")],
+ [ui("Compter les exécutions de cette instruction","Count executions of this instruction"),("Montre combien de fois le code passe ici, et les registres.","Shows how often the code runs through here, with registers.")],
+ [ui("Afficher dans l'éditeur hexa","Show in hex editor"),("Place la vue hexa sur les octets de l'instruction.","Moves the hex view to the instruction's bytes.")],
+ [ui("Copier l'instruction","Copy instruction"),"—"]])
+
+h2('scripts','Signatures AOB et scripts','AOB signatures and scripts')
+p("Modifier du code avec une adresse fixe casse à la première mise à jour du jeu. Une <strong>signature AOB</strong> décrit l'instruction par ses octets, en remplaçant par <code>??</code> ce qui change d'une version à l'autre ; le script la recherche à chaque activation.",
+  "Patching code at a fixed address breaks on the first game update. An <strong>AOB signature</strong> describes the instruction by its bytes, replacing what varies between versions with <code>??</code>; the script searches for it each time it is enabled.")
+p(f"Le plus simple : depuis « Qu'est-ce qui écrit » ou le désassembleur, {ui('Créer un script NOP')}. CheatMagic génère la signature et le script. Pour en écrire un à la main : {ui('Nouveau script…')} sous la table. Le bouton {ui('Vérifier')} teste la section [ENABLE] sans rien écrire.",
+  f"The easy way: from “What writes” or the disassembler, {ui('Créer un script NOP','Create NOP script')}. CheatMagic generates the signature and the script. To write one by hand: {ui('Nouveau script…','New script')} below the table. The {ui('Vérifier','Check')} button tests the [ENABLE] section without writing anything.")
+code('''[ENABLE]
+aobscanmodule(DMG, testgame, 89 47 10 85 C0)   // cherche la signature dans le module
+registersymbol(DMG)                            // rend DMG utilisable ailleurs
+DMG:
+  nop 3                                        // remplace 3 octets par des NOP
+
+[DISABLE]
+DMG:
+  db 89 47 10                                  // remet les octets d'origine
+unregistersymbol(DMG)''',("Exemple : invincibilité par NOP de l'écriture de la vie","Example: invincibility by NOPing the health write"))
+table([("Élément","Element"),("Syntaxe","Syntax"),("Rôle","Purpose")],[
+ [("Sections","Sections"),c("[ENABLE]")+" "+c("[DISABLE]"),("Ce qui s'exécute quand on coche / décoche. Un [DISABLE] vide restaure automatiquement les octets d'origine.","What runs when you tick / untick. An empty [DISABLE] restores the original bytes automatically.")],
+ [("Adresse","Address"),c("game.exe+1234:")+" "+c("[[base]+10]+8:")+" "+c("DMG:"),("Les lignes suivantes s'écrivent à partir de là.","The following lines are written from there.")],
+ [("Octets","Bytes"),c("db 90 90")+" · "+c("dw 1")+" · "+c("dd #100")+" · "+c("dq 0"),("Écrit 1, 2, 4 ou 8 octets par valeur. <code>#</code> = décimal.","Writes 1, 2, 4 or 8 bytes per value. <code>#</code> = decimal.")],
+ [("Flottant","Float"),c("dd (float)1.5"),("Écrit un float.","Writes a float.")],
+ [("NOP","NOP"),c("nop 6"),("Écrit 6 octets <code>90</code>.","Writes 6 <code>90</code> bytes.")],
+ [("Copie","Copy"),c("readmem(adresse, taille)"),("Recopie des octets lus ailleurs.","Copies bytes read from elsewhere.")],
+ [("Recherche","Search"),c("aobscan(nom, 48 8B ?? 05)"),("Cherche le motif dans toute la mémoire exécutable.","Searches the pattern in all executable memory.")],
+ ["",c("aobscanmodule(nom, game.exe, motif)"),("Cherche dans un seul module : plus rapide et plus sûr.","Searches a single module: faster and safer.")],
+ ["",c("aobscanregion(nom, début, fin, motif)"),("Cherche entre deux adresses.","Searches between two addresses.")],
+ [("Symboles","Symbols"),c("define(nom, expr)")+" · "+c("registersymbol(nom)")+" · "+c("unregistersymbol(nom)"),("Nomme une adresse ; un symbole enregistré est utilisable dans la table et les autres scripts.","Names an address; a registered symbol can be used in the table and in other scripts.")],
+ [("Commentaires","Comments"),c("// …")+" · "+c("{ … }"),""]])
+note('info',"Les nombres sont en hexadécimal par défaut, comme dans Cheat Engine. Les écritures d'un script sont transactionnelles : si l'une échoue, celles déjà faites sont annulées. Il n'y a pas (encore) d'assembleur intégré : <code>alloc</code>, <code>jmp</code> et l'injection de code ne sont pas pris en charge.",
+     "Numbers are hexadecimal by default, as in Cheat Engine. A script's writes are transactional: if one fails, those already done are rolled back. There is no built-in assembler (yet): <code>alloc</code>, <code>jmp</code> and code injection are not supported.")
+
+h2('trainer','Générer un trainer','Generating a trainer')
+p(f"{ui('Fichier › Générer un trainer autonome…')} ou {k('Ctrl')}+{k('T')} transforme la table en un exécutable unique, sans dépendance, à donner tel quel. Il attend le jeu, s'y attache et applique les cheats par raccourcis clavier globaux ou d'un clic.",
+  f"{ui('Fichier › Générer un trainer autonome…','File › Generate a standalone trainer')} or {k('Ctrl')}+{k('T')} turns the table into a single executable with no dependencies, ready to hand over. It waits for the game, attaches to it and applies cheats through global hotkeys or a click.")
+fig('trainer.png',"Un trainer généré : liste des cheats, état, scroller et oscilloscope de la musique.","A generated trainer: cheat list, state, scroller and music oscilloscope.")
+table([("Champ","Field"),("Rôle","Purpose")],[
+ [ui("Titre","Title"),("Affiché en grand, et nom du fichier proposé.","Shown in large type, and the suggested file name.")],
+ [ui("Processus du jeu","Game process"),("Nom de l'exécutable à attendre, par exemple <code>game.exe</code>.","Name of the executable to wait for, e.g. <code>game.exe</code>.")],
+ [ui("À propos","About"),("Texte libre (auteur, version du jeu) qui défile dans le scroller.","Free text (author, game version) that runs in the scroller.")],
+ [ui("Musique","Music"),("Module tracker <code>.xm</code>, <code>.mod</code> ou <code>.s3m</code> joué en boucle. Facultatif. Utilisez une musique dont vous avez les droits.","Tracker module <code>.xm</code>, <code>.mod</code> or <code>.s3m</code>, looped. Optional. Use music you have the rights to.")],
+ [ui("Logo"),("Image affichée en en-tête à la place du titre (560×180 max, transparence gérée). Facultatif.","Image shown in the header instead of the title (560×180 max, transparency supported). Optional.")],
+ [ui("Icône","Icon"),("Image carrée : icône de la fenêtre et du <code>.exe</code> Windows. Facultatif.","Square image: window icon and Windows <code>.exe</code> icon. Optional.")],
+ [ui("Couleur d'accent","Accent colour"),("Couleur du cadre, des touches et du scroller.","Colour of the frame, key badges and scroller.")],
+ [ui("Plateforme cible","Target platform"),("Linux (binaire statique) ou Windows (<code>.exe</code>). Les deux se génèrent depuis Linux si MinGW était présent à la compilation.","Linux (static binary) or Windows (<code>.exe</code>). Both can be generated from Linux if MinGW was available at build time.")]])
+p("Pour chaque entrée de la table, choisissez si elle est incluse, son action et son raccourci (F1–F12, chiffres, pavé numérique, lettres) :",
+  "For each table entry, choose whether it is included, its action and its hotkey (F1–F12, digits, numpad, letters):")
+table([("Action","Action"),("Effet à chaque appui","Effect on each press"),("Exemple","Example")],[
+ [ui("Geler / dégeler","Freeze / unfreeze"),("Écrit la valeur et la maintient ; un second appui relâche.","Writes the value and holds it; a second press releases.")," "+bi("Vie bloquée à 999","Health locked at 999")],
+ [ui("Définir la valeur","Set value"),("Écrit la valeur une fois.","Writes the value once."),bi("Munitions à 99","Ammo to 99")],
+ [ui("Ajouter la valeur","Add value"),("Ajoute la valeur à celle en mémoire (négatif pour retirer).","Adds the value to the one in memory (negative to subtract)."),bi("+1000 or","+1000 gold")],
+ [ui("Activer / désactiver le script","Enable / disable script"),("Bascule un script de la table.","Toggles a table script."),bi("Invincibilité par NOP","NOP invincibility")]])
+note('warn',"Un trainer bâti sur des adresses brutes cesse de marcher dès que le jeu redémarre. N'y mettez que des <strong>pointeurs statiques</strong> ou des <strong>scripts AOB</strong>.",
+     "A trainer built on raw addresses stops working as soon as the game restarts. Only include <strong>static pointers</strong> or <strong>AOB scripts</strong>.")
+h3('trainer-run','Utiliser le trainer','Using the trainer')
+table([("Système","System"),("Lancement","How to run"),("Remarques","Notes")],[
+ ["Windows",("Double-clic (en administrateur si le jeu l'exige).","Double-click (as administrator if the game requires it)."),("Raccourcis globaux, actifs en jeu.","Global hotkeys, active in game.")],
+ ["Linux",c("sudo ./mon_trainer"),("Root donne l'accès mémoire et les raccourcis globaux. Sans root, les raccourcis ne marchent que si la fenêtre du trainer a le focus.","Root gives memory access and global hotkeys. Without root, hotkeys only work while the trainer window has focus.")]])
+ul([("La fenêtre n'a pas de bordure : déplacez-la en la tirant par son en-tête. Boutons réduire et fermer en haut à droite.","The window has no border: drag it by its header. Minimise and close buttons are at the top right."),
+    ("Cliquez sur une ligne pour déclencher le cheat ; la molette fait défiler la liste au-delà de douze cheats.","Click a row to trigger the cheat; the wheel scrolls the list beyond twelve cheats."),
+    ("Le bouton <code>♪</code> coupe ou relance la musique.","The <code>♪</code> button mutes or resumes the music.")])
+table([("Option","Option"),("Effet","Effect")],[
+ [c("--mute"),("Démarre sans musique.","Starts without music.")],
+ [c("--console"),("Linux : interface texte dans le terminal. Utilisée automatiquement s'il n'y a pas de serveur d'affichage.","Linux: text interface in the terminal. Used automatically when there is no display server.")],
+ [c("CHEATMAGIC_SCALE=2"),("Linux : force l'agrandissement de la fenêtre (1 à 4). Par défaut ×2 sur les écrans très haute définition.","Linux: forces the window scale (1 to 4). Defaults to ×2 on very high-resolution screens.")]])
+note('info',"Sous Linux le son passe par <code>pacat</code>, <code>pw-cat</code> ou <code>aplay</code> : l'un des trois doit être installé (c'est le cas sur presque tous les bureaux). La fenêtre utilise X11, donc XWayland sous Wayland.",
+     "On Linux, sound goes through <code>pacat</code>, <code>pw-cat</code> or <code>aplay</code>: one of them must be installed (true on almost every desktop). The window uses X11, hence XWayland under Wayland.")
+
+h2('tutorial','Tutoriel complet avec le jeu d\'exemple','Full tutorial with the sample game')
+p("Le dépôt contient <code>testgame</code>, un petit jeu en console fait pour s'entraîner : la vie baisse, l'or monte, le mana est un float.",
+  "The repository ships <code>testgame</code>, a small console game made for practice: health drops, gold rises, mana is a float.")
+code('''./build/testgame                                    # dans un premier terminal
+./build/cheatmagic --pid $(pgrep -n testgame)       # dans un second''')
+h3('tut1','1. Trouver la vie (valeur exacte)','1. Find health (exact value)')
+ul([(f"{ui('Type de valeur')} : 4 octets. {ui('Type de scan')} : Valeur exacte.", f"{ui('Type de valeur','Value type')}: 4 octets. {ui('Type de scan','Scan type')}: Valeur exacte."),
+    (f"Tapez la vie affichée par le jeu, {ui('Premier scan')}.", f"Type the health shown by the game, {ui('Premier scan','First scan')}."),
+    (f"Attendez qu'elle change, tapez la nouvelle valeur, {ui('Scan suivant')}. Deux ou trois passes suffisent.", f"Wait for it to change, type the new value, {ui('Scan suivant','Next scan')}. Two or three passes are enough."),
+    ("Double-cliquez sur le résultat restant : il arrive dans la table.","Double-click the remaining result: it lands in the table.")],True)
+h3('tut2','2. Geler et modifier','2. Freeze and edit')
+ul([(f"Double-cliquez sur la valeur, mettez <code>999</code>. Cochez {ui('Actif')} : la vie ne bouge plus.", f"Double-click the value, enter <code>999</code>. Tick {ui('Actif','Active')}: health no longer moves."),
+    ("Décochez pour la suite du tutoriel.","Untick it for the rest of the tutorial.")],True)
+h3('tut3','3. Trouver le mana (valeur inconnue, float)','3. Find mana (unknown value, float)')
+ul([(f"{ui('Nouveau scan')}, {ui('Type de valeur')} : Float, {ui('Type de scan')} : Valeur initiale inconnue, {ui('Premier scan')}.", f"{ui('Nouveau scan','New scan')}, {ui('Type de valeur','Value type')}: Float, {ui('Type de scan','Scan type')}: Valeur initiale inconnue, {ui('Premier scan','First scan')}."),
+    (f"Alternez {ui('A augmenté')} / {ui('A changé')} quand le mana bouge et {ui('N' + chr(39) + 'a pas changé')} juste après un scan, jusqu'à quelques résultats.", f"Alternate {ui('A augmenté','Increased')} / {ui('A changé','Changed')} when mana moves and {ui('N' + chr(39) + 'a pas changé','Unchanged')} right after a scan, down to a few results.")],True)
+h3('tut4','4. Rendre la vie invincible (script)','4. Make health invincible (script)')
+ul([(f"Clic droit sur la vie › {ui('Qu' + chr(39) + 'est-ce qui écrit à cette adresse ?')}.", f"Right-click health › {ui('Qu' + chr(39) + 'est-ce qui écrit à cette adresse ?','What writes to this address?')}."),
+    (f"Quand l'instruction apparaît, sélectionnez-la et cliquez {ui('Créer un script NOP')}, puis {ui('Arrêter')}.", f"When the instruction shows up, select it and click {ui('Créer un script NOP','Create NOP script')}, then {ui('Arrêter','Stop')}."),
+    ("Cochez le script dans la table : la vie cesse de baisser. Décochez : le code d'origine revient.","Tick the script in the table: health stops dropping. Untick: the original code is back.")],True)
+h3('tut5','5. Obtenir une adresse stable (pointeurs)','5. Get a stable address (pointers)')
+ul([(f"Clic droit sur la vie › {ui('Scan de pointeurs pour cette adresse…')}, {ui('Lancer le scan')}.", f"Right-click health › {ui('Scan de pointeurs pour cette adresse…','Pointer scan for this address')}, {ui('Lancer le scan','Start scan')}."),
+    ("Ajoutez un chemin court partant de <code>testgame</code>, enregistrez la liste.","Add a short path starting from <code>testgame</code>, save the list."),
+    ("Relancez <code>testgame</code>, rattachez-vous : la ligne « pointeur » affiche toujours la bonne vie, l'adresse brute non.","Restart <code>testgame</code>, re-attach: the “pointer” row still shows the right health, the raw address does not.")],True)
+h3('tut6','6. Générer le trainer','6. Generate the trainer')
+ul([(f"{k('Ctrl')}+{k('T')}. Gardez le pointeur de vie (Geler / dégeler, F1) et le script (F2). Ajoutez une musique <code>.xm</code> si vous voulez.", f"{k('Ctrl')}+{k('T')}. Keep the health pointer (Geler / dégeler, F1) and the script (F2). Add an <code>.xm</code> tune if you like."),
+    (f"{ui('Générer le trainer')}, puis <code>sudo ./Trainer_testgame</code>. Appuyez sur F1 dans le jeu.", f"{ui('Générer le trainer','Generate trainer')}, then <code>sudo ./Trainer_testgame</code>. Press F1 in the game.")],True)
+p("La table <code>examples/testgame.cmt</code> contient la solution : pointeurs pour la vie, le mana, l'expérience, l'or et le nom du héros, plus le script d'invincibilité.",
+  "The table <code>examples/testgame.cmt</code> holds the solution: pointers for health, mana, experience, gold and the hero's name, plus the invincibility script.")
+
+h2('keys','Raccourcis clavier','Keyboard shortcuts')
+table([("Raccourci","Shortcut"),("Action","Action")],[
+ [k('Ctrl')+'+'+k('P'),("Ouvrir un processus","Open a process")],
+ [k('Ctrl')+'+'+k('Shift')+'+'+k('P'),("Mettre le jeu en pause / le reprendre","Pause / resume the game")],
+ [k('Ctrl')+'+'+k('M'),("Visualiseur mémoire","Memory viewer")],
+ [k('Ctrl')+'+'+k('T'),("Générer un trainer","Generate a trainer")],
+ [k('Ctrl')+'+'+k('N')+' · '+k('Ctrl')+'+'+k('O')+' · '+k('Ctrl')+'+'+k('S'),("Nouvelle table · Ouvrir · Enregistrer","New table · Open · Save")],
+ [bi(k('Espace'),k('Space')),("Activer / désactiver les lignes sélectionnées de la table","Toggle the selected table rows")],
+ [bi(k('Suppr'),k('Del')),("Supprimer les lignes sélectionnées","Delete the selected rows")],
+ [bi("Double-clic","Double-click"),("Résultat : ajouter à la table · Valeur : la modifier","Result: add to table · Value: edit it")]])
+
+h2('faq','Dépannage','Troubleshooting')
+table([("Symptôme","Symptom"),("Cause probable et solution","Likely cause and fix")],[
+ [("« Accès refusé à la mémoire du processus »","“Accès refusé à la mémoire du processus” (access denied)"),("Droits insuffisants sous Linux : voir <a href=\"#perms\">Accès à la mémoire</a>.","Insufficient rights on Linux: see <a href=\"#perms\">Access to memory</a>.")],
+ [("Le premier scan ne trouve rien","The first scan finds nothing"),("Mauvais type : essayez Float, Double, puis 2 et 8 octets. Décochez « Scan rapide ». Vérifiez que « Inscriptible » est coché ou grisé.","Wrong type: try Float, Double, then 2 and 8 bytes. Untick “Scan rapide”. Check that “Inscriptible” is ticked or greyed.")],
+ [("Il reste des dizaines de résultats identiques","Dozens of identical results remain"),("Le jeu garde des copies (affichage, sauvegarde). Modifiez-les une à une, ou utilisez « Qu'est-ce qui écrit » pour trouver la vraie.","The game keeps copies (display, save data). Change them one by one, or use “What writes” to find the real one.")],
+ [("La valeur modifiée revient aussitôt","The edited value snaps back"),("Vous avez changé une copie d'affichage, ou le jeu la recalcule. Gelez-la, ou cherchez la valeur source.","You changed a display copy, or the game recomputes it. Freeze it, or look for the source value.")],
+ [("L'adresse ne marche plus après redémarrage","The address stops working after a restart"),("Normal pour une adresse brute : faites un <a href=\"#pointers\">scan de pointeurs</a>.","Expected for a raw address: run a <a href=\"#pointers\">pointer scan</a>.")],
+ [("« Désassembleur indisponible »","“Désassembleur indisponible” (disassembler unavailable)"),("CheatMagic a été compilé sans Capstone : installez-le et recompilez.","CheatMagic was built without Capstone: install it and rebuild.")],
+ [("Le script ne s'active pas","The script will not enable"),("La signature n'est plus trouvée (jeu mis à jour) ou trouvée plusieurs fois. Recréez-la depuis le désassembleur.","The signature is no longer found (game updated) or found several times. Recreate it from the disassembler.")],
+ [("Les raccourcis du trainer ne marchent pas en jeu (Linux)","Trainer hotkeys do not work in game (Linux)"),("Lancez-le avec <code>sudo</code> : les raccourcis globaux lisent <code>/dev/input</code>.","Run it with <code>sudo</code>: global hotkeys read <code>/dev/input</code>.")],
+ [("Le trainer est muet (Linux)","The trainer is silent (Linux)"),("Aucun de <code>pacat</code>, <code>pw-cat</code>, <code>aplay</code> n'est installé, ou le fichier n'est pas un module tracker.","None of <code>pacat</code>, <code>pw-cat</code>, <code>aplay</code> is installed, or the file is not a tracker module.")],
+ [("Le jeu plante après une modification","The game crashes after a change"),("Texte trop long, mauvais type (8 octets écrits sur une valeur de 4) ou NOP sur une instruction partagée. Relancez le jeu et vérifiez le type.","String too long, wrong type (8 bytes written over a 4-byte value) or a NOP on shared code. Restart the game and check the type.")]])
+
+h2('license','Licence','Licence')
+p("CheatMagic est distribué sous licence MIT. Il inclut libxm (WTFPL v2) pour la musique des trainers et des glyphes dérivés de Terminus Font (SIL OFL 1.1).",
+  "CheatMagic is released under the MIT licence. It bundles libxm (WTFPL v2) for trainer music and glyphs derived from Terminus Font (SIL OFL 1.1).")
+
+body='\n'.join(out); body=body[len('</section>'):]+'</section>'
+nav=''.join(f'<a class="l{lvl}" href="#{i}">{bi(fr,en)}</a>' for i,fr,en,lvl in toc)
+CSS=open(sys.argv[1]).read(); JS=open(sys.argv[2]).read()
+print(f'''<!DOCTYPE html>
+<html lang="fr" data-lang="fr" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CheatMagic — Notice / Manual</title>
+<meta name="description" content="CheatMagic user manual: memory scanner, cheat table, pointers, scripts and standalone trainers. Notice d'utilisation complète.">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<script>{JS.split("//--split--")[0]}</script>
+<style>{CSS}</style>
+</head>
+<body>
+<header class="top">
+  <button id="menu" aria-label="Menu">☰</button>
+  <a class="brand" href="#intro"><img src="icon.svg" alt="" width="28" height="28"> CheatMagic <small>{bi("Notice d'utilisation","User manual")}</small></a>
+  <span class="grow"></span>
+  <div class="seg" role="group" aria-label="Langue / Language"><button data-set-lang="fr">FR</button><button data-set-lang="en">EN</button></div>
+  <button id="theme" aria-label="Thème / Theme"></button>
+  <a class="gh" href="https://github.com/Antidote1911/cheatmagic">GitHub</a>
+</header>
+<div class="layout">
+<nav id="nav">{nav}</nav>
+<main>
+{body}
+<footer>{bi("CheatMagic · licence MIT","CheatMagic · MIT licence")}</footer>
+</main>
+</div>
+<script>{JS.split("//--split--")[1]}</script>
+</body>
+</html>''')
