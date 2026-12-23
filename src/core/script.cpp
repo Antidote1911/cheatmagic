@@ -1,6 +1,7 @@
 #include "i18n.hpp"
 #include "script.hpp"
 
+#include "assembler.hpp"
 #include "process.hpp"
 #include "types.hpp"
 
@@ -123,159 +124,243 @@ struct Plan {
     std::vector<Write> writes;
     std::vector<std::string> registerSyms, unregisterSyms;
     SymbolMap symbols;
+    std::vector<ScriptAllocation> allocations; // réservées par cette exécution (activation)
+    std::vector<std::string> deallocs;         // à libérer (désactivation)
 };
 
+// Exécute les lignes d'une section. Deux passes : la première mesure le code et place les
+// étiquettes (les étiquettes encore inconnues valent l'adresse courante, et l'assembleur choisit des
+// formes de taille fixe pour les symboles), la seconde produit les octets définitifs.
+// dryRun : rien n'est réservé dans le processus (vérification).
 bool buildPlan(Process& proc, const std::string& script, bool enable, const ScriptState& state, Plan& plan,
-               std::string* error)
+               std::string* error, bool dryRun)
 {
     std::istringstream in(stripComments(script));
     std::string raw;
     int lineNo = 0;
-    bool hasSections = false;
     std::vector<std::pair<int, std::string>> enableLines, disableLines, *target = &enableLines;
     while (std::getline(in, raw)) {
         ++lineNo;
         std::string line = trim(raw);
         if (line.empty()) continue;
         if (iequals(line, "[ENABLE]")) {
-            hasSections = true;
             target = &enableLines;
             continue;
         }
         if (iequals(line, "[DISABLE]")) {
-            hasSections = true;
             target = &disableLines;
             continue;
         }
         target->emplace_back(lineNo, line);
     }
-    (void)hasSections;
     const auto& lines = enable ? enableLines : disableLines;
-    plan.symbols = state.symbols;
-    uint64_t cur = 0;
-    bool haveCur = false;
+    SymbolMap labels;                       // étiquettes définies
+    SymbolMap aobFound;                     // résultats des recherches AOB (une seule fois)
+    std::vector<std::string> declaredLabels; // label(nom)
 
     auto err = [&](int ln, const std::string& msg) {
-        if (error) *error = "Ligne " + std::to_string(ln) + " : " + msg;
+        if (error) *error = T("Ligne ") + std::to_string(ln) + " : " + msg;
         return false;
     };
-    auto eval = [&](int ln, const std::string& e, uint64_t& out) {
-        std::string ee;
-        auto v = evaluateAddress(&proc, e, &ee, &plan.symbols);
-        if (!v) return err(ln, ee);
-        out = *v;
-        return true;
-    };
-    auto emit = [&](int ln, std::vector<uint8_t> bytes) {
-        if (!haveCur) return err(ln, "aucune adresse courante (écrivez « adresse: » avant)");
-        plan.writes.push_back({cur, bytes});
-        cur += bytes.size();
-        return true;
-    };
 
-    for (auto& [ln, line] : lines) {
-        if (line.back() == ':') {
-            uint64_t a;
-            if (!eval(ln, line.substr(0, line.size() - 1), a)) return false;
-            cur = a;
-            haveCur = true;
-            continue;
-        }
-        size_t paren = line.find('(');
-        size_t space = line.find_first_of(" \t");
-        size_t cut = std::min(paren, space);
-        std::string cmd = toLower(trim(line.substr(0, cut)));
-        std::string rest = cut == std::string::npos ? "" : trim(line.substr(cut));
-        std::vector<std::string> args;
-        if (!rest.empty() && rest.front() == '(') {
-            auto close = rest.rfind(')');
-            if (close == std::string::npos) return err(ln, "')' manquante");
-            args = splitArgs(rest.substr(1, close - 1));
-        }
+    for (int pass = 0; pass < 2; ++pass) {
+        plan.writes.clear();
+        plan.registerSyms.clear();
+        plan.unregisterSyms.clear();
+        plan.deallocs.clear();
+        plan.symbols = state.symbols;
+        for (auto& a : plan.allocations) plan.symbols[a.name] = a.address;
+        for (auto& [k, v] : labels) plan.symbols[k] = v;
+        declaredLabels.clear();
+        uint64_t cur = 0;
+        bool haveCur = false;
 
-        if (cmd == "define") {
-            if (args.size() != 2) return err(ln, "define(nom, valeur)");
-            uint64_t v;
-            if (!eval(ln, args[1], v)) return false;
-            plan.symbols[toLower(args[0])] = v;
-        } else if (cmd == "aobscan" || cmd == "aobscanmodule" || cmd == "aobscanregion") {
-            uint64_t s = 0, e = ~0ull;
-            std::string pattern;
-            if (cmd == "aobscan") {
-                if (args.size() != 2) return err(ln, "aobscan(nom, motif)");
-                pattern = args[1];
-            } else if (cmd == "aobscanmodule") {
-                if (args.size() != 3) return err(ln, "aobscanmodule(nom, module, motif)");
-                auto m = proc.findModule(args[1]);
-                if (!m) return err(ln, T("module introuvable : ") + args[1]);
-                s = m->base;
-                e = m->end();
-                pattern = args[2];
-            } else {
-                if (args.size() != 4) return err(ln, "aobscanregion(nom, début, fin, motif)");
-                if (!eval(ln, args[1], s) || !eval(ln, args[2], e)) return false;
-                pattern = args[3];
-            }
-            if (!parsePattern(pattern)) return err(ln, T("motif invalide : ") + pattern);
-            auto hits = aobScan(proc, pattern, s, e, 1);
-            if (hits.empty()) return err(ln, T("motif introuvable : ") + pattern + T(" (jeu mis à jour ou script déjà actif ?)"));
-            plan.symbols[toLower(args[0])] = hits[0];
-        } else if (cmd == "registersymbol") {
-            for (auto& a : args) plan.registerSyms.push_back(a);
-        } else if (cmd == "unregistersymbol") {
-            for (auto& a : args) plan.unregisterSyms.push_back(a);
-        } else if (cmd == "label" || cmd == "fullaccess" || cmd == "globalalloc" || cmd == "dealloc") {
-            // sans effet ici
-        } else if (cmd == "alloc") {
-            return err(ln, T("alloc() n'est pas encore supporté (injection de code prévue avec l'assembleur)"));
-        } else if (cmd == "db") {
-            auto p = parsePattern(rest);
-            if (!p) return err(ln, T("octets invalides : ") + rest);
-            for (auto m : p->mask)
-                if (m != 0xFF) return err(ln, T("pas de joker dans db"));
-            if (!emit(ln, p->bytes)) return false;
-        } else if (cmd == "dw" || cmd == "dd" || cmd == "dq") {
-            size_t size = cmd == "dw" ? 2 : cmd == "dd" ? 4 : 8;
-            std::vector<uint8_t> bytes;
-            for (auto& a : splitArgs(rest)) {
-                std::vector<uint8_t> v(size);
-                std::string t = a;
-                if (toLower(t).rfind("(float)", 0) == 0) {
-                    auto d = parseDouble(t.substr(7));
-                    if (!d || size != 4) return err(ln, "(float) attend dd et un nombre");
-                    float f = static_cast<float>(*d);
-                    std::memcpy(v.data(), &f, 4);
-                } else if (toLower(t).rfind("(double)", 0) == 0) {
-                    auto d = parseDouble(t.substr(8));
-                    if (!d || size != 8) return err(ln, "(double) attend dq et un nombre");
-                    std::memcpy(v.data(), &*d, 8);
-                } else {
-                    uint64_t x;
-                    if (!eval(ln, t, x)) return false;
-                    std::memcpy(v.data(), &x, size);
+        auto eval = [&](int ln, const std::string& e, uint64_t& out) {
+            std::string ee;
+            auto v = evaluateAddress(&proc, e, &ee, &plan.symbols);
+            if (!v) return err(ln, ee);
+            out = *v;
+            return true;
+        };
+        auto emit = [&](int ln, std::vector<uint8_t> bytes) {
+            if (!haveCur) return err(ln, T("aucune adresse courante (écrivez « adresse: » avant)"));
+            plan.writes.push_back({cur, bytes});
+            cur += bytes.size();
+            return true;
+        };
+        // Première passe : une étiquette pas encore rencontrée vaut l'adresse courante.
+        auto placeholders = [&] {
+            if (pass == 0)
+                for (auto& l : declaredLabels)
+                    if (!labels.count(l)) plan.symbols[l] = haveCur ? cur : 0;
+        };
+
+        for (auto& [ln, line] : lines) {
+            if (line.back() == ':') {
+                std::string name = trim(line.substr(0, line.size() - 1));
+                std::string low = toLower(name);
+                if (std::find(declaredLabels.begin(), declaredLabels.end(), low) != declaredLabels.end()) {
+                    if (!haveCur) return err(ln, T("aucune adresse courante (écrivez « adresse: » avant)"));
+                    if (pass == 0 && labels.count(low)) return err(ln, T("étiquette définie deux fois : ") + name);
+                    if (pass == 1 && labels[low] != cur) return err(ln, T("taille de code instable entre les deux passes"));
+                    labels[low] = cur;
+                    plan.symbols[low] = cur;
+                    continue;
                 }
-                bytes.insert(bytes.end(), v.begin(), v.end());
+                placeholders();
+                uint64_t a;
+                if (!eval(ln, name, a)) return false;
+                cur = a;
+                haveCur = true;
+                continue;
             }
-            if (!emit(ln, bytes)) return false;
-        } else if (cmd == "nop") {
-            size_t count = 1;
-            if (!rest.empty()) {
-                auto c = parseInt(rest, true);
-                if (!c || *c <= 0 || *c > 4096) return err(ln, T("nombre de NOP invalide"));
-                count = static_cast<size_t>(*c);
+            size_t paren = line.find('(');
+            size_t space = line.find_first_of(" \t");
+            size_t cut = std::min(paren, space);
+            std::string cmd = toLower(trim(line.substr(0, cut)));
+            std::string rest = cut == std::string::npos ? "" : trim(line.substr(cut));
+            std::vector<std::string> args;
+            if (!rest.empty() && rest.front() == '(') {
+                auto close = rest.rfind(')');
+                if (close == std::string::npos) return err(ln, T("')' manquante"));
+                args = splitArgs(rest.substr(1, close - 1));
             }
-            if (!emit(ln, std::vector<uint8_t>(count, 0x90))) return false;
-        } else if (cmd == "readmem") {
-            if (args.size() != 2) return err(ln, "readmem(adresse, taille)");
-            uint64_t a, n;
-            if (!eval(ln, args[0], a) || !eval(ln, args[1], n)) return false;
-            std::vector<uint8_t> b(static_cast<size_t>(n));
-            if (!proc.readExact(a, b.data(), b.size())) return err(ln, T("lecture impossible en ") + hexAddress(a));
-            if (!emit(ln, b)) return false;
-        } else {
-            return err(ln, T("instruction non supportée : « ") + line +
-                               T(" » (l'assembleur x86 n'est pas encore intégré : utilisez db/nop/dd)"));
+            placeholders();
+
+            if (cmd == "define") {
+                if (args.size() != 2) return err(ln, "define(nom, valeur)");
+                uint64_t v;
+                if (!eval(ln, args[1], v)) return false;
+                plan.symbols[toLower(args[0])] = v;
+            } else if (cmd == "aobscan" || cmd == "aobscanmodule" || cmd == "aobscanregion") {
+                uint64_t s = 0, e = ~0ull;
+                std::string pattern;
+                if (cmd == "aobscan") {
+                    if (args.size() != 2) return err(ln, "aobscan(nom, motif)");
+                    pattern = args[1];
+                } else if (cmd == "aobscanmodule") {
+                    if (args.size() != 3) return err(ln, "aobscanmodule(nom, module, motif)");
+                    auto m = proc.findModule(args[1]);
+                    if (!m) return err(ln, T("module introuvable : ") + args[1]);
+                    s = m->base;
+                    e = m->end();
+                    pattern = args[2];
+                } else {
+                    if (args.size() != 4) return err(ln, "aobscanregion(nom, début, fin, motif)");
+                    if (!eval(ln, args[1], s) || !eval(ln, args[2], e)) return false;
+                    pattern = args[3];
+                }
+                if (!parsePattern(pattern)) return err(ln, T("motif invalide : ") + pattern);
+                const std::string key = toLower(args[0]);
+                if (!aobFound.count(key)) {
+                    auto hits = aobScan(proc, pattern, s, e, 1);
+                    if (hits.empty())
+                        return err(ln, T("motif introuvable : ") + pattern + T(" (jeu mis à jour ou script déjà actif ?)"));
+                    aobFound[key] = hits[0];
+                }
+                plan.symbols[key] = aobFound[key];
+            } else if (cmd == "registersymbol") {
+                for (auto& a : args) plan.registerSyms.push_back(a);
+            } else if (cmd == "unregistersymbol") {
+                for (auto& a : args) plan.unregisterSyms.push_back(a);
+            } else if (cmd == "label") {
+                if (args.empty()) return err(ln, "label(nom)");
+                for (auto& a : args) {
+                    std::string low = toLower(a);
+                    declaredLabels.push_back(low);
+                    if (pass == 0 && !labels.count(low)) plan.symbols[low] = haveCur ? cur : 0;
+                }
+            } else if (cmd == "fullaccess") {
+                // sans effet
+            } else if (cmd == "alloc" || cmd == "globalalloc") {
+                if (args.size() < 2 || args.size() > 3) return err(ln, T("alloc(nom, taille[, près_de])"));
+                if (!enable) return err(ln, T("alloc() n'a de sens que dans [ENABLE]"));
+                const std::string name = toLower(args[0]);
+                std::string sizeText = args[1];
+                if (!sizeText.empty() && sizeText[0] == '$') sizeText.erase(0, 1);
+                uint64_t size = 0, nearAddr = 0;
+                if (!eval(ln, sizeText, size)) return false;
+                if (size == 0 || size > (64ull << 20)) return err(ln, T("taille d'allocation invalide"));
+                if (args.size() == 3 && !eval(ln, args[2], nearAddr)) return false;
+                auto found = std::find_if(plan.allocations.begin(), plan.allocations.end(),
+                                          [&](const ScriptAllocation& a) { return a.name == name; });
+                if (found == plan.allocations.end()) {
+                    if (pass == 1) return err(ln, T("alloc() inattendu"));
+                    ScriptAllocation al{name, 0, size};
+                    if (dryRun) {
+                        // Vérification : une adresse plausible, sans rien réserver.
+                        // Décalée de 256 Mio : à portée des sauts rel32, sans recouvrir le code visé.
+                        al.address = (nearAddr ? nearAddr : (proc.modules().empty() ? 0ull : proc.modules().front().base)) +
+                                     0x10000000ull;
+                    } else {
+                        auto a = proc.allocate(static_cast<size_t>(size), nearAddr);
+                        if (!a) return err(ln, proc.lastError());
+                        al.address = *a;
+                    }
+                    plan.allocations.push_back(al);
+                    found = plan.allocations.end() - 1;
+                }
+                plan.symbols[name] = found->address;
+            } else if (cmd == "dealloc") {
+                for (auto& a : args) plan.deallocs.push_back(toLower(a));
+            } else if (cmd == "db") {
+                auto p = parsePattern(rest);
+                if (!p) return err(ln, T("octets invalides : ") + rest);
+                for (auto m : p->mask)
+                    if (m != 0xFF) return err(ln, T("pas de joker dans db"));
+                if (!emit(ln, p->bytes)) return false;
+            } else if (cmd == "dw" || cmd == "dd" || cmd == "dq") {
+                size_t size = cmd == "dw" ? 2 : cmd == "dd" ? 4 : 8;
+                std::vector<uint8_t> bytes;
+                for (auto& a : splitArgs(rest)) {
+                    std::vector<uint8_t> v(size);
+                    std::string t = a;
+                    if (toLower(t).rfind("(float)", 0) == 0) {
+                        auto d = parseDouble(t.substr(7));
+                        if (!d || size != 4) return err(ln, "(float) attend dd et un nombre");
+                        float f = static_cast<float>(*d);
+                        std::memcpy(v.data(), &f, 4);
+                    } else if (toLower(t).rfind("(double)", 0) == 0) {
+                        auto d = parseDouble(t.substr(8));
+                        if (!d || size != 8) return err(ln, "(double) attend dq et un nombre");
+                        std::memcpy(v.data(), &*d, 8);
+                    } else {
+                        uint64_t x;
+                        if (!eval(ln, t, x)) return false;
+                        std::memcpy(v.data(), &x, size);
+                    }
+                    bytes.insert(bytes.end(), v.begin(), v.end());
+                }
+                if (!emit(ln, bytes)) return false;
+            } else if (cmd == "nop" && (rest.empty() || parseInt(rest, true))) {
+                size_t count = 1;
+                if (!rest.empty()) {
+                    auto c = parseInt(rest, true);
+                    if (!c || *c <= 0 || *c > 4096) return err(ln, T("nombre de NOP invalide"));
+                    count = static_cast<size_t>(*c);
+                }
+                if (!emit(ln, std::vector<uint8_t>(count, 0x90))) return false;
+            } else if (cmd == "readmem") {
+                if (args.size() != 2) return err(ln, "readmem(adresse, taille)");
+                uint64_t a, n;
+                if (!eval(ln, args[0], a) || !eval(ln, args[1], n)) return false;
+                std::vector<uint8_t> b(static_cast<size_t>(n));
+                if (!proc.readExact(a, b.data(), b.size())) return err(ln, T("lecture impossible en ") + hexAddress(a));
+                if (!emit(ln, b)) return false;
+            } else {
+                // Instruction assembleur.
+                if (!haveCur) return err(ln, T("aucune adresse courante (écrivez « adresse: » avant)"));
+                std::string ae;
+                AsmResolver resolve = [&](std::string_view text) -> std::optional<uint64_t> {
+                    return evaluateAddress(&proc, text, nullptr, &plan.symbols);
+                };
+                auto bytes = assemble(line, cur, proc.is64Bit(), &ae, resolve);
+                if (!bytes) return err(ln, ae);
+                if (!emit(ln, *bytes)) return false;
+            }
         }
+        for (auto& l : declaredLabels)
+            if (!labels.count(l)) return err(lines.empty() ? 0 : lines.back().first, T("étiquette jamais définie : ") + l);
     }
     return true;
 }
@@ -286,7 +371,26 @@ bool PatchScript::check(Process& proc, const std::string& script, std::string* e
 {
     ScriptState st;
     Plan plan;
-    return buildPlan(proc, script, true, st, plan, error);
+    return buildPlan(proc, script, true, st, plan, error, true);
+}
+
+std::vector<std::pair<uint64_t, size_t>> PatchScript::patchedRanges(Process& proc, const std::string& script,
+                                                                    std::string* error)
+{
+    ScriptState st;
+    Plan plan;
+    std::vector<std::pair<uint64_t, size_t>> out;
+    if (!buildPlan(proc, script, true, st, plan, error, true)) return out;
+    for (auto& w : plan.writes) {
+        const bool injected = std::any_of(plan.allocations.begin(), plan.allocations.end(), [&](const ScriptAllocation& a) {
+            return w.address >= a.address && w.address < a.address + a.size;
+        });
+        if (injected || w.bytes.empty()) continue;
+        // Écritures contiguës fusionnées (une ligne par instruction dans le script).
+        if (!out.empty() && out.back().first + out.back().second == w.address) out.back().second += w.bytes.size();
+        else out.emplace_back(w.address, w.bytes.size());
+    }
+    return out;
 }
 
 bool PatchScript::run(Process& proc, const std::string& script, bool enable, ScriptState& state, std::string* error)
@@ -296,14 +400,29 @@ bool PatchScript::run(Process& proc, const std::string& script, bool enable, Scr
         return false;
     }
     Plan plan;
-    if (!buildPlan(proc, script, enable, state, plan, error)) return false;
+    auto releaseNew = [&] {
+        for (auto& a : plan.allocations) proc.release(a.address, static_cast<size_t>(a.size));
+    };
+    if (!buildPlan(proc, script, enable, state, plan, error, false)) {
+        releaseNew();
+        return false;
+    }
+    auto inAllocation = [&](uint64_t a) {
+        for (auto& al : plan.allocations)
+            if (a >= al.address && a < al.address + al.size) return true;
+        return false;
+    };
 
     if (enable) {
+        // Le code injecté est écrit avant les sauts qui y mènent.
+        std::stable_partition(plan.writes.begin(), plan.writes.end(),
+                              [&](const Write& w) { return inAllocation(w.address); });
         std::vector<std::pair<uint64_t, std::vector<uint8_t>>> backup;
         for (auto& w : plan.writes) {
             std::vector<uint8_t> orig(w.bytes.size());
             if (!proc.readExact(w.address, orig.data(), orig.size())) {
                 if (error) *error = T("Adresse illisible : ") + hexAddress(w.address);
+                releaseNew();
                 return false;
             }
             backup.emplace_back(w.address, std::move(orig));
@@ -313,13 +432,20 @@ bool PatchScript::run(Process& proc, const std::string& script, bool enable, Scr
                 // Annule les écritures déjà faites.
                 for (size_t k = i; k-- > 0;) proc.write(backup[k].first, backup[k].second);
                 if (error) *error = T("Écriture impossible en ") + hexAddress(plan.writes[i].address);
+                releaseNew();
                 return false;
             }
         }
+        // Les octets d'origine du code injecté n'ont pas à être restaurés : la zone est libérée.
+        backup.erase(std::remove_if(backup.begin(), backup.end(), [&](const auto& b) { return inAllocation(b.first); }),
+                     backup.end());
         state.backup = std::move(backup);
+        state.allocations = plan.allocations;
         state.enabled = true;
     } else {
-        if (plan.writes.empty()) {
+        // Les sauts vers le code injecté sont retirés avant de libérer sa mémoire.
+        const bool autoRestore = plan.writes.empty();
+        if (autoRestore) {
             for (auto it = state.backup.rbegin(); it != state.backup.rend(); ++it) proc.write(it->first, it->second);
         } else {
             for (auto& w : plan.writes)
@@ -327,6 +453,13 @@ bool PatchScript::run(Process& proc, const std::string& script, bool enable, Scr
                     if (error) *error = T("Écriture impossible en ") + hexAddress(w.address);
                     return false;
                 }
+        }
+        for (auto it = state.allocations.begin(); it != state.allocations.end();) {
+            const bool asked = std::find(plan.deallocs.begin(), plan.deallocs.end(), it->name) != plan.deallocs.end();
+            if (asked || autoRestore) {
+                proc.release(it->address, static_cast<size_t>(it->size));
+                it = state.allocations.erase(it);
+            } else ++it;
         }
         state.backup.clear();
         state.enabled = false;

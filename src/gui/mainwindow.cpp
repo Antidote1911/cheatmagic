@@ -1,6 +1,11 @@
 #include "i18n.hpp"
 #include "mainwindow.h"
 
+#include "datatools.h"
+#include "debugger.hpp"
+#include "speedhack.hpp"
+#include "icons.h"
+
 #include "expression.hpp"
 #include "memoryviewer.h"
 #include "pointerscandialog.h"
@@ -11,6 +16,9 @@
 #include "trainerdialog.h"
 #include "watchdialog.h"
 
+#ifndef _WIN32
+#include <sys/wait.h>
+#endif
 #include <QApplication>
 #include <QCheckBox>
 #include <QClipboard>
@@ -18,6 +26,11 @@
 #include <QComboBox>
 #include <QDialogButtonBox>
 #include <QFileDialog>
+#include <QLocale>
+#include <QSignalBlocker>
+#include <QDoubleSpinBox>
+#include <QFile>
+#include <QDir>
 #include <QFileInfo>
 #include <QFormLayout>
 #include <QGridLayout>
@@ -40,6 +53,7 @@
 #include <QActionGroup>
 #include <QDesktopServices>
 #include <QSpinBox>
+#include <QStandardPaths>
 #include <QSplitter>
 #include <QStatusBar>
 #include <QTableView>
@@ -65,6 +79,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent)
 
     connect(table_, &CheatTableModel::modified, this, [this] { setModified(true); });
     connect(table_, &CheatTableModel::errorOccurred, this, &MainWindow::error);
+    connect(table_, &CheatTableModel::structureChanged, this, &MainWindow::applyCollapsedRows);
 
     freezeTimer_.setInterval(100);
     connect(&freezeTimer_, &QTimer::timeout, this, [this] {
@@ -99,6 +114,10 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent)
 
 MainWindow::~MainWindow()
 {
+    if (debugger_) {
+        debugger_->setListener({});
+        debugger_->detach(); // retire les int3 et relâche le jeu
+    }
     if (scanner_) scanner_->cancel();
     scanWatcher_.waitForFinished();
 }
@@ -112,12 +131,19 @@ void MainWindow::buildUi()
     auto* tb = addToolBar(tr("Principal"));
     tb->setMovable(false);
     tb->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
-    tb->addAction(style()->standardIcon(QStyle::SP_ComputerIcon), tr("Ouvrir un processus"), this,
-                  &MainWindow::chooseProcess);
+    tb->setIconSize(QSize(20, 20));
+    tb->addAction(icon("process"), tr("Ouvrir un processus"), this, &MainWindow::chooseProcess);
     tb->addSeparator();
-    tb->addAction(tr("Mémoire"), this, [this] { memoryViewer()->show(); });
-    tb->addAction(tr("Pointeurs"), this, [this] { openPointerScan(0); });
-    tb->addAction(tr("Générer un trainer"), this, &MainWindow::generateTrainer);
+    tb->addAction(icon("memory"), tr("Mémoire"), this, [this] { memoryViewer()->show(); });
+    tb->addAction(icon("pointer"), tr("Pointeurs"), this, [this] { openPointerScan(0); });
+    tb->addAction(icon("debug"), tr("Débogueur"), this, [this] {
+        if (debugger_ && debugger_->attached()) memoryViewer()->show();
+        else attachDebugger();
+    })->setToolTip(tr("Attache le débogueur au jeu ouvert et affiche ses panneaux (points d'arrêt, pas à pas)."));
+    tb->addAction(icon("trainer"), tr("Générer un trainer"), this, &MainWindow::generateTrainer);
+    auto* reap = new QTimer(this);
+    connect(reap, &QTimer::timeout, this, &MainWindow::reapLaunched);
+    reap->start(2000);
     processLabel_ = new QLabel;
     processLabel_->setContentsMargins(12, 0, 12, 0);
     auto* spacer = new QWidget;
@@ -156,12 +182,15 @@ void MainWindow::buildUi()
     tLay->setContentsMargins(0, 0, 0, 0);
     auto* tBar = new QHBoxLayout;
     auto* tTitle = new QLabel(tr("<b>Table de triche</b>"));
-    auto* addAddr = new QPushButton(tr("Ajouter une adresse…"));
-    auto* addScript = new QPushButton(tr("Nouveau script…"));
+    auto* addAddr = new QPushButton(icon("add"), tr("Ajouter une adresse…"));
+    auto* addScript = new QPushButton(icon("script"), tr("Nouveau script…"));
+    auto* addGroup = new QPushButton(icon("group"), tr("Nouveau groupe…"));
+    addGroup->setToolTip(tr("Crée un groupe ; s'il y a une sélection dans la table, elle y est placée."));
     tBar->addWidget(tTitle);
     tBar->addStretch();
     tBar->addWidget(addAddr);
     tBar->addWidget(addScript);
+    tBar->addWidget(addGroup);
     tLay->addLayout(tBar);
     tableView_ = new QTableView;
     tableView_->setModel(table_);
@@ -192,6 +221,11 @@ void MainWindow::buildUi()
     connect(tableView_, &QTableView::customContextMenuRequested, this, &MainWindow::tableContextMenu);
     connect(tableView_, &QTableView::doubleClicked, this, [this](const QModelIndex& idx) {
         auto& e = table_->entry(idx.row());
+        if (e.kind == CheatEntry::Group) {
+            // Double-clic : replier / déplier (F2 ou le menu contextuel pour renommer).
+            if (idx.column() != CheatTableModel::ColActive) table_->setCollapsed(idx.row(), !e.collapsed);
+            return;
+        }
         if (e.kind == CheatEntry::Script) {
             if (idx.column() != CheatTableModel::ColActive) editScript(idx.row());
             return;
@@ -201,6 +235,7 @@ void MainWindow::buildUi()
             tableView_->edit(idx);
     });
     connect(addAddr, &QPushButton::clicked, this, &MainWindow::addAddressManually);
+    connect(addGroup, &QPushButton::clicked, this, [this] { newGroup(tableView_->selectionModel()->hasSelection() ? selectedTableRows() : QList<int>()); });
     connect(addScript, &QPushButton::clicked, this, [this] {
         ScriptEditor ed(proc_, tr("Nouveau script"), QString(), this);
         if (ed.exec() == QDialog::Accepted) addScriptEntry(ed.description(), ed.script());
@@ -209,15 +244,16 @@ void MainWindow::buildUi()
     auto* del = new QAction(tableView_);
     del->setShortcut(QKeySequence::Delete);
     del->setShortcutContext(Qt::WidgetShortcut);
-    connect(del, &QAction::triggered, this, [this] { table_->removeEntries(selectedTableRows()); });
+    connect(del, &QAction::triggered, this, [this] { removeTableRows(selectedTableRows()); });
     tableView_->addAction(del);
     auto* toggle = new QAction(tableView_);
     toggle->setShortcut(Qt::Key_Space);
     toggle->setShortcutContext(Qt::WidgetShortcut);
     connect(toggle, &QAction::triggered, this, [this] {
-        for (int r : selectedTableRows()) {
+        // Un groupe sélectionné avec son contenu ne bascule qu'une fois.
+        for (int r : table_->topRows(selectedTableRows())) {
             QString err;
-            if (!table_->setActive(r, !table_->entry(r).active, &err)) error(err);
+            if (!table_->setActive(r, table_->checkState(r) != Qt::Checked, &err)) error(err);
         }
     });
     tableView_->addAction(toggle);
@@ -249,27 +285,36 @@ QWidget* MainWindow::buildScanPanel()
     value2_ = new QLineEdit;
     andLabel_ = new QLabel(tr("et"));
     hex_ = new QCheckBox(tr("Hexa"));
+    signed_ = new QCheckBox(tr("Signé"));
+    signed_->setToolTip(tr("Entiers : valeurs négatives possibles (-128 à 127 pour un octet). Décoché : 0 à 255.\n"
+                           "Compte pour l'affichage et pour les comparaisons (plus grand, plus petit, entre…)."));
     grid->addWidget(value1_, 0, 0);
     grid->addWidget(andLabel_, 0, 1);
     grid->addWidget(value2_, 0, 2);
     grid->addWidget(hex_, 0, 3);
+    grid->addWidget(signed_, 0, 4);
+    invert_ = new QCheckBox(tr("Pas"));
+    invert_->setToolTip(tr("Inverse la recherche : garde tout ce qui NE correspond PAS (toute valeur sauf 100, "
+                           "hors de l'intervalle, a changé ↔ n'a pas changé…)."));
+    grid->addWidget(invert_, 0, 5);
     grid->addWidget(new QLabel(tr("Type de scan :")), 1, 0);
     scanType_ = new QComboBox;
-    grid->addWidget(scanType_, 1, 1, 1, 3);
+    grid->addWidget(scanType_, 1, 1, 1, 4);
     grid->addWidget(new QLabel(tr("Type de valeur :")), 2, 0);
     valueType_ = new QComboBox;
     for (auto t : allValueTypes()) valueType_->addItem(QString::fromUtf8(valueTypeLabel(t)), static_cast<int>(t));
     valueType_->setCurrentIndex(2);
-    grid->addWidget(valueType_, 2, 1, 1, 3);
+    signed_->setChecked(isSignedType(ValueType::Int32, Sign::Default));
+    grid->addWidget(valueType_, 2, 1, 1, 4);
     grid->addWidget(new QLabel(tr("Flottants :")), 3, 0);
     rounding_ = new QComboBox;
     rounding_->addItem(tr("Arrondi (par défaut)"), static_cast<int>(FloatRounding::Rounded));
     rounding_->addItem(tr("Tronqué"), static_cast<int>(FloatRounding::Truncated));
     rounding_->addItem(tr("Exact"), static_cast<int>(FloatRounding::Exact));
-    grid->addWidget(rounding_, 3, 1, 1, 3);
+    grid->addWidget(rounding_, 3, 1, 1, 4);
     caseSensitive_ = new QCheckBox(tr("Sensible à la casse"));
     caseSensitive_->setChecked(false);
-    grid->addWidget(caseSensitive_, 4, 0, 1, 4);
+    grid->addWidget(caseSensitive_, 4, 0, 1, 5);
     lay->addWidget(valBox);
 
     auto* opt = new QGroupBox(tr("Options du scan mémoire"));
@@ -313,7 +358,37 @@ QWidget* MainWindow::buildScanPanel()
     pauseScan_ = new QCheckBox(tr("Mettre le jeu en pause pendant le scan"));
     form->addRow(QString(), pauseScan_);
     lay->addWidget(opt);
+
+    // Speedhack : accélère ou ralentit le temps du jeu.
+    auto* speedBox = new QGroupBox(tr("Speedhack"));
+    auto* sl = new QHBoxLayout(speedBox);
+    speedOn_ = new QCheckBox(tr("Activer"));
+    speedOn_->setToolTip(tr("Accélère ou ralentit le jeu en modifiant le temps qu'il lit (clock_gettime, gettimeofday). "
+                            "Jeux Linux 64 bits natifs ; la bibliothèque libcmspeed.so est chargée dans le jeu au "
+                            "premier usage."));
+    speed_ = new QDoubleSpinBox;
+    speed_->setRange(0.05, 50.0);
+    speed_->setDecimals(2);
+    speed_->setSingleStep(0.25);
+    speed_->setValue(2.0);
+    speed_->setSuffix(QStringLiteral(" ×"));
+    sl->addWidget(speedOn_);
+    sl->addWidget(speed_, 1);
+    for (double v : {0.5, 1.0, 2.0, 5.0}) {
+        auto* b = new QPushButton(QStringLiteral("×%1").arg(QLocale().toString(v)));
+        b->setMaximumWidth(52);
+        connect(b, &QPushButton::clicked, this, [this, v] {
+            speed_->setValue(v);
+            speedOn_->setChecked(true);
+        });
+        sl->addWidget(b);
+    }
+    lay->addWidget(speedBox);
     lay->addStretch();
+    connect(speedOn_, &QCheckBox::toggled, this, [this] { applySpeed(); });
+    connect(speed_, &QDoubleSpinBox::valueChanged, this, [this] {
+        if (speedOn_->isChecked()) applySpeed();
+    });
 
     connect(firstBtn_, &QPushButton::clicked, this, [this] {
         if (scanner_ && scanner_->hasResults()) {
@@ -333,36 +408,48 @@ QWidget* MainWindow::buildScanPanel()
     });
     connect(scanType_, &QComboBox::currentIndexChanged, this, &MainWindow::updateScanUi);
     connect(valueType_, &QComboBox::currentIndexChanged, this, [this] {
+        // Chaque type retrouve sa lecture habituelle (octet non signé, autres tailles signées).
+        signed_->setChecked(isSignedType(static_cast<ValueType>(valueType_->currentData().toInt()), Sign::Default));
         updateScanTypes();
         updateScanUi();
     });
     connect(hex_, &QCheckBox::toggled, results_, &ScanResultsModel::setHex);
+    connect(signed_, &QCheckBox::toggled, this, [this] { results_->setSign(scanSign()); });
     return panel;
 }
 
 void MainWindow::buildMenus()
 {
     auto* file = menuBar()->addMenu(tr("&Fichier"));
-    file->addAction(tr("Nouvelle table"), QKeySequence::New, this, &MainWindow::newTable);
-    file->addAction(tr("Ouvrir une table…"), QKeySequence::Open, this, &MainWindow::loadTableDialog);
-    file->addAction(tr("Enregistrer"), QKeySequence::Save, this, [this] { saveTable(false); });
+    file->addAction(icon("new"), tr("Nouvelle table"), QKeySequence::New, this, &MainWindow::newTable);
+    file->addAction(icon("open"), tr("Ouvrir une table…"), QKeySequence::Open, this, &MainWindow::loadTableDialog);
+    file->addAction(icon("save"), tr("Enregistrer"), QKeySequence::Save, this, [this] { saveTable(false); });
     file->addAction(tr("Enregistrer sous…"), QKeySequence::SaveAs, this, [this] { saveTable(true); });
     file->addSeparator();
-    file->addAction(tr("Générer un trainer autonome…"), QKeySequence(tr("Ctrl+T")), this, &MainWindow::generateTrainer);
+    file->addAction(icon("trainer"), tr("Générer un trainer autonome…"), QKeySequence(tr("Ctrl+T")), this, &MainWindow::generateTrainer);
     file->addSeparator();
     file->addAction(tr("Quitter"), QKeySequence::Quit, this, &QWidget::close);
 
     auto* procMenu = menuBar()->addMenu(tr("&Processus"));
-    procMenu->addAction(tr("Ouvrir un processus…"), QKeySequence(tr("Ctrl+P")), this, &MainWindow::chooseProcess);
-    procMenu->addAction(tr("Lancer un exécutable…"), this, &MainWindow::launchExecutable);
+    procMenu->addAction(icon("process"), tr("Ouvrir un processus…"), QKeySequence(tr("Ctrl+P")), this, &MainWindow::chooseProcess);
+    procMenu->addAction(icon("launch"), tr("Lancer un exécutable…"), this, [this] { launchExecutable(false); });
+    procMenu->addAction(icon("launchDebug"), tr("Lancer sous le débogueur…"), this, [this] { launchExecutable(true); });
     pauseAct_ = procMenu->addAction(tr("Mettre en pause"), QKeySequence(tr("Ctrl+Shift+P")), this, &MainWindow::togglePause);
     procMenu->addAction(tr("Détacher"), this, [this] { detach(); });
+    procMenu->addSeparator();
+    debugAct_ = procMenu->addAction(icon("debug"), tr("Attacher le débogueur"), QKeySequence(tr("Ctrl+D")), this,
+                                    &MainWindow::toggleDebugger);
+    procMenu->addAction(tr("Déboguer avec un débogueur externe"), this, [this] { openExternalDebugger(false); });
+    procMenu->addAction(tr("Choisir le débogueur externe…"), this, [this] { openExternalDebugger(true); });
 
     auto* tools = menuBar()->addMenu(tr("&Outils"));
-    tools->addAction(tr("Visualiseur mémoire"), QKeySequence(tr("Ctrl+M")), this, [this] { memoryViewer()->show(); });
-    tools->addAction(tr("Scan de pointeurs…"), this, [this] { openPointerScan(0); });
-    tools->addAction(tr("Ajouter une adresse…"), this, &MainWindow::addAddressManually);
-    tools->addAction(tr("Nouveau script…"), this, [this] {
+    tools->addAction(icon("memory"), tr("Visualiseur mémoire"), QKeySequence(tr("Ctrl+M")), this, [this] { memoryViewer()->show(); });
+    tools->addAction(icon("pointer"), tr("Scan de pointeurs…"), this, [this] { openPointerScan(0); });
+    tools->addAction(icon("struct"), tr("Dissection de structures…"), QKeySequence(tr("Ctrl+Shift+D")), this,
+                     [this] { openStructure(QString()); });
+    tools->addAction(icon("regions"), tr("Régions mémoire…"), this, &MainWindow::openRegions);
+    tools->addAction(icon("add"), tr("Ajouter une adresse…"), this, &MainWindow::addAddressManually);
+    tools->addAction(icon("script"), tr("Nouveau script…"), this, [this] {
         ScriptEditor ed(proc_, tr("Nouveau script"), QString(), this);
         if (ed.exec() == QDialog::Accepted) addScriptEntry(ed.description(), ed.script());
     });
@@ -407,7 +494,8 @@ void MainWindow::buildMenus()
 void MainWindow::chooseProcess()
 {
     ProcessDialog dlg(this);
-    if (dlg.exec() == QDialog::Accepted && dlg.selectedPid()) attach(dlg.selectedPid());
+    if (dlg.exec() == QDialog::Accepted && dlg.selectedPid() && attach(dlg.selectedPid()) && dlg.attachDebugger())
+        attachDebugger();
 }
 
 bool MainWindow::attach(uint32_t pid)
@@ -440,6 +528,7 @@ bool MainWindow::attach(uint32_t pid)
 void MainWindow::detach(const QString& reason)
 {
     if (!proc_.isOpen()) return;
+    if (debugger_) debugger_->detach();
     if (scanner_) scanner_->cancel();
     scanWatcher_.waitForFinished();
     // Désactive proprement les scripts si le processus vit encore.
@@ -460,10 +549,39 @@ void MainWindow::detach(const QString& reason)
     updateScanUi();
 }
 
-void MainWindow::launchExecutable()
+void MainWindow::launchExecutable(bool underDebugger)
 {
-    QString path = QFileDialog::getOpenFileName(this, tr("Lancer un exécutable"));
+    QString path = QFileDialog::getOpenFileName(this, underDebugger ? tr("Lancer sous le débogueur") : tr("Lancer un exécutable"));
     if (path.isEmpty()) return;
+    const bool wineExe = path.endsWith(".exe", Qt::CaseInsensitive)
+#ifdef _WIN32
+                         && false
+#endif
+        ;
+    if (underDebugger && !wineExe) {
+        if (scanning_) return;
+        detach();
+        reapLaunched();
+        std::string err;
+        const uint32_t pid = debugSession()->launch(QDir::toNativeSeparators(path).toStdString(),
+                                                    QFileInfo(path).absolutePath().toStdString(), &err);
+        if (!pid) {
+            QMessageBox::warning(this, tr("Lancer sous le débogueur"), QString::fromStdString(err));
+            return;
+        }
+        launchedPid_ = pid;
+        if (!attach(pid)) {
+            debugger_->detach();
+            return;
+        }
+        auto* v = memoryViewer();
+        v->setDebugger(debugger_.get());
+        v->show();
+        v->raise();
+        debugger_->runToEntry(); // arrêt signalé au visualiseur, qui montre le point d'entrée
+        updateProcessUi();
+        return;
+    }
     if (launched_) {
         launched_->disconnect();
         launched_->deleteLater();
@@ -483,17 +601,18 @@ void MainWindow::launchExecutable()
         return;
     }
     if (!wine) {
-        attach(static_cast<uint32_t>(launched_->processId()));
+        if (attach(static_cast<uint32_t>(launched_->processId())) && underDebugger) attachDebugger();
         return;
     }
     // Sous Wine, le processus du jeu apparaît quelques secondes plus tard.
     const QString exeName = QFileInfo(path).fileName();
     auto* t = new QTimer(this);
     auto tries = std::make_shared<int>(0);
-    connect(t, &QTimer::timeout, this, [this, t, tries, exeName] {
+    connect(t, &QTimer::timeout, this, [this, t, tries, exeName, underDebugger] {
         if (auto pid = Process::findByName(exeName.toStdString())) {
             t->deleteLater();
-            attach(*pid);
+            // Sous Wine, le jeu n'est pas le processus lancé : débogueur attaché dès qu'il apparaît.
+            if (attach(*pid) && underDebugger) attachDebugger();
         } else if (++*tries > 30) {
             t->deleteLater();
             statusBar()->showMessage(tr("Processus %1 introuvable.").arg(exeName), 5000);
@@ -503,12 +622,191 @@ void MainWindow::launchExecutable()
     statusBar()->showMessage(tr("Démarrage de %1 sous Wine…").arg(exeName));
 }
 
+void MainWindow::openStructure(const QString& expression)
+{
+    if (!proc_.isOpen()) {
+        error(tr("Ouvrez d'abord un processus."));
+        return;
+    }
+    auto* dlg = new StructureDialog(proc_, expression, this);
+    connect(dlg, &StructureDialog::addToTable, this, [this](const QString& d, const QString& e, ValueType t, int len) {
+        addEntry(d, e, t, len);
+    });
+    connect(dlg, &StructureDialog::showInHex, this, [this](uint64_t a) {
+        memoryViewer()->show();
+        viewer_->gotoHex(a);
+    });
+    connect(dlg, &StructureDialog::showInDisassembler, this, [this](uint64_t a) {
+        memoryViewer()->show();
+        viewer_->gotoDisasm(a);
+    });
+    dlg->show();
+}
+
+void MainWindow::openRegions()
+{
+    if (!proc_.isOpen()) {
+        error(tr("Ouvrez d'abord un processus."));
+        return;
+    }
+    auto* dlg = new RegionsDialog(proc_, this);
+    connect(dlg, &RegionsDialog::showInHex, this, [this](uint64_t a) {
+        memoryViewer()->show();
+        viewer_->gotoHex(a);
+    });
+    connect(dlg, &RegionsDialog::showInDisassembler, this, [this](uint64_t a) {
+        memoryViewer()->show();
+        viewer_->gotoDisasm(a);
+    });
+    connect(dlg, &RegionsDialog::dissect, this, [this](uint64_t a) { openStructure(QString::fromStdString(hexAddress(a))); });
+    dlg->show();
+}
+
+DebugSession* MainWindow::debugSession()
+{
+    if (!debugger_) {
+        debugger_ = std::make_unique<DebugSession>(proc_);
+        // Les événements arrivent du fil du débogueur : relayés dans le fil de l'interface.
+        debugger_->setListener([this](const StopEvent& e) {
+            QMetaObject::invokeMethod(this, [this, e] {
+                // Arrêt du jeu alors que le visualiseur est fermé : on le rouvre.
+                if (!viewer_ && (e.reason == StopReason::Breakpoint || e.reason == StopReason::Step)) memoryViewer()->show();
+                if (viewer_) viewer_->debugEvent(e);
+                updateProcessUi();
+            }, Qt::QueuedConnection);
+        });
+    }
+    return debugger_.get();
+}
+
+bool MainWindow::attachDebugger()
+{
+    if (!proc_.isOpen()) {
+        chooseProcess();
+        if (!proc_.isOpen()) return false;
+    }
+    auto* dbg = debugSession();
+    std::string err;
+    if (!dbg->attached() && !dbg->attach(&err)) {
+        QMessageBox::warning(this, tr("Débogueur"), QString::fromStdString(err));
+        return false;
+    }
+    auto* v = memoryViewer();
+    v->setDebugger(dbg);
+    v->show();
+    v->raise();
+    statusBar()->showMessage(tr("Débogueur attaché à %1 (PID %2).").arg(QString::fromStdString(proc_.name())).arg(proc_.pid()), 5000);
+    updateProcessUi();
+    return true;
+}
+
+void MainWindow::toggleDebugger()
+{
+    if (debugger_ && debugger_->attached()) {
+        debugger_->detach();
+        statusBar()->showMessage(tr("Débogueur détaché : le jeu continue."), 5000);
+        updateProcessUi();
+    } else {
+        attachDebugger();
+    }
+}
+
+// Enfant lancé par « Lancer sous le débogueur » : récupéré à sa fin (sinon il resterait zombie).
+void MainWindow::reapLaunched()
+{
+#ifndef _WIN32
+    if (!launchedPid_) return;
+    // Seulement une fois mort : tant qu'il vit, un waitpid d'ici pourrait capter un arrêt ptrace d'un autre fil.
+    QFile stat(QStringLiteral("/proc/%1/stat").arg(launchedPid_));
+    if (stat.open(QIODevice::ReadOnly)) {
+        const QByteArray line = stat.readAll();
+        const int close = line.lastIndexOf(')');
+        if (close > 0 && line.size() > close + 2 && line[close + 2] != 'Z') return;
+    }
+    int st = 0;
+    if (::waitpid(static_cast<pid_t>(launchedPid_), &st, WNOHANG) != 0) launchedPid_ = 0;
+#endif
+}
+
+void MainWindow::applySpeed()
+{
+    if (!proc_.isOpen()) {
+        if (speedOn_->isChecked()) {
+            QSignalBlocker b(speedOn_);
+            speedOn_->setChecked(false);
+            error(tr("Ouvrez d'abord un processus."));
+        }
+        return;
+    }
+    const double v = speedOn_->isChecked() ? speed_->value() : 1.0;
+    if (v == 1.0 && !speedhackLoaded(proc_)) return; // rien à défaire
+    if (debugger_ && debugger_->attached() && !speedhackLoaded(proc_)) {
+        QSignalBlocker b(speedOn_);
+        speedOn_->setChecked(false);
+        error(tr("Détachez le débogueur intégré le temps de charger le speedhack (un seul outil peut tracer le jeu)."));
+        return;
+    }
+    QApplication::setOverrideCursor(Qt::WaitCursor);
+    std::string err;
+    const bool ok = speedhackSet(proc_, v, &err);
+    QApplication::restoreOverrideCursor();
+    if (!ok) {
+        QSignalBlocker b(speedOn_);
+        speedOn_->setChecked(false);
+        QMessageBox::warning(this, tr("Speedhack"), QString::fromStdString(err));
+        return;
+    }
+    statusBar()->showMessage(v == 1.0 ? tr("Speedhack : vitesse normale.") : tr("Speedhack : vitesse ×%1.").arg(QLocale().toString(v)), 4000);
+}
+
 void MainWindow::togglePause()
 {
     if (!proc_.isOpen()) return;
     bool ok = proc_.isSuspended() ? proc_.resume() : proc_.suspend();
     if (!ok) error(tr("Impossible de changer l'état du processus."));
     updateProcessUi();
+}
+
+void MainWindow::openExternalDebugger(bool choose)
+{
+    // Commande réglable ; %p est remplacé par le PID. Par défaut : edb sous Linux, x64dbg / x32dbg sous
+    // Windows (selon le jeu). Le débogueur s'attache lui-même : CheatMagic lit la mémoire sans ptrace,
+    // les deux peuvent donc travailler ensemble (mais pas avec une surveillance « Qu'est-ce qui écrit »).
+#ifdef _WIN32
+    const QString key = proc_.isOpen() && !proc_.is64Bit() ? QStringLiteral("externalDebugger32") : QStringLiteral("externalDebugger");
+    const QString fallback = key.endsWith("32") ? QStringLiteral("x32dbg.exe -p %p") : QStringLiteral("x64dbg.exe -p %p");
+#else
+    const QString key = QStringLiteral("externalDebugger");
+    const QString fallback = QStringLiteral("edb --attach %p");
+#endif
+    QSettings settings;
+    QString cmd = settings.value(key, fallback).toString();
+    auto found = [](const QString& c) {
+        const QStringList a = QProcess::splitCommand(c);
+        return !a.isEmpty() && (!QStandardPaths::findExecutable(a.first()).isEmpty() || QFileInfo(a.first()).isExecutable());
+    };
+    if (choose || !found(cmd)) {
+        bool ok = false;
+        cmd = QInputDialog::getText(this, tr("Débogueur externe"),
+                                    (found(cmd) ? QString() : tr("Débogueur introuvable : %1\n\n").arg(QProcess::splitCommand(cmd).value(0))) +
+                                        tr("Commande à lancer (%p = PID du processus) :"),
+                                    QLineEdit::Normal, cmd, &ok);
+        if (!ok || cmd.trimmed().isEmpty()) return;
+        settings.setValue(key, cmd.trimmed());
+        if (choose && !proc_.isOpen()) return;
+    }
+    if (!proc_.isOpen()) {
+        error(tr("Aucun processus ouvert."));
+        return;
+    }
+    QStringList args = QProcess::splitCommand(cmd);
+    for (auto& a : args) a.replace(QStringLiteral("%p"), QString::number(proc_.pid()));
+    const QString program = args.takeFirst();
+    if (!QProcess::startDetached(program, args)) {
+        error(tr("Impossible de lancer %1.").arg(program));
+        return;
+    }
+    statusBar()->showMessage(tr("%1 lancé sur le PID %2.").arg(QFileInfo(program).fileName()).arg(proc_.pid()), 5000);
 }
 
 void MainWindow::updateProcessUi()
@@ -524,7 +822,17 @@ void MainWindow::updateProcessUi()
     }
     if (pauseAct_) {
         pauseAct_->setText(proc_.isSuspended() ? tr("Reprendre") : tr("Mettre en pause"));
+        pauseAct_->setIcon(icon(proc_.isSuspended() ? "resume" : "pause"));
         pauseAct_->setEnabled(proc_.isOpen());
+    }
+    if (speedOn_ && !proc_.isOpen() && speedOn_->isChecked()) {
+        QSignalBlocker b(speedOn_);
+        speedOn_->setChecked(false);
+    }
+    if (debugAct_) {
+        const bool dbg = debugger_ && debugger_->attached();
+        debugAct_->setText(dbg ? tr("Détacher le débogueur") : tr("Attacher le débogueur"));
+        debugAct_->setIcon(icon(dbg ? "detach" : "debug"));
     }
     updateTitle();
 }
@@ -565,9 +873,11 @@ void MainWindow::updateScanUi()
     const bool two = scanTypeNeedsTwoValues(st);
     value2_->setVisible(two);
     andLabel_->setVisible(two);
-    hex_->setEnabled(!isFloating(vt) && isNumeric(vt));
+    hex_->setEnabled(isInteger(vt));
+    signed_->setEnabled(isInteger(vt));
     rounding_->setEnabled(isFloating(vt));
     caseSensitive_->setEnabled(vt == ValueType::String || vt == ValueType::String16);
+    invert_->setEnabled(st != ScanType::Unknown && !scanning_);
     alignment_->setEnabled(isNumeric(vt));
     fastScan_->setEnabled(isNumeric(vt));
     firstBtn_->setText(has ? tr("Nouveau scan") : tr("Premier scan"));
@@ -580,6 +890,12 @@ void MainWindow::updateScanUi()
     if (!has) foundLabel_->setText(tr("Trouvés : 0"));
 }
 
+Sign MainWindow::scanSign() const
+{
+    const auto vt = static_cast<ValueType>(valueType_->currentData().toInt());
+    return isInteger(vt) ? makeSign(vt, signed_->isChecked()) : Sign::Default;
+}
+
 ScanParams MainWindow::collectParams() const
 {
     ScanParams p;
@@ -588,8 +904,10 @@ ScanParams MainWindow::collectParams() const
     p.value1 = value1_->text().toStdString();
     p.value2 = value2_->text().toStdString();
     p.hex = hex_->isChecked();
+    p.sign = scanSign();
     p.rounding = static_cast<FloatRounding>(rounding_->currentData().toInt());
     p.caseSensitive = caseSensitive_->isChecked();
+    p.invert = invert_->isChecked() && invert_->isEnabled();
     p.start = static_cast<uint64_t>(parseInt(start_->text().toStdString(), true).value_or(0));
     p.end = static_cast<uint64_t>(parseInt(end_->text().toStdString(), true).value_or(0x7FFFFFFFFFFF));
     auto tri = [](QCheckBox* c) { return c->checkState() == Qt::Checked ? 1 : c->checkState() == Qt::Unchecked ? 0 : -1; };
@@ -663,7 +981,7 @@ void MainWindow::showResults()
         return;
     }
     const size_t n = scanner_->count();
-    results_->setResults(scanner_->results(0, kMaxDisplayedResults), scanner_->valueType(), hex_->isChecked());
+    results_->setResults(scanner_->results(0, kMaxDisplayedResults), scanner_->valueType(), hex_->isChecked(), scanSign());
     foundLabel_->setText(n > kMaxDisplayedResults
                              ? tr("Trouvés : %L1 (affichage des %L2 premiers — affinez avec « Scan suivant »)")
                                    .arg(n)
@@ -688,13 +1006,14 @@ QList<int> MainWindow::selectedResultRows() const
     return rows;
 }
 
-void MainWindow::addEntry(const QString& description, const QString& address, ValueType type, int length)
+void MainWindow::addEntry(const QString& description, const QString& address, ValueType type, int length, Sign sign)
 {
     CheatEntry e;
     e.description = description;
     e.address = address;
     e.type = type;
     e.length = length;
+    e.sign = sign;
     table_->addEntry(e);
     tableView_->scrollToBottom();
 }
@@ -714,7 +1033,7 @@ void MainWindow::addResultsToTable(const QList<int>& rows)
     for (int r : rows) {
         if (r < 0 || r >= results_->rowCount()) continue;
         addEntry(tr("Sans description"), QString::fromStdString(hexAddress(results_->address(r))), results_->type(),
-                 static_cast<int>(results_->valueSize(r)));
+                 static_cast<int>(results_->valueSize(r)), scanSign());
     }
 }
 
@@ -729,6 +1048,8 @@ void MainWindow::addAddressManually()
     auto* type = new QComboBox;
     for (auto t : allValueTypes()) type->addItem(QString::fromUtf8(valueTypeLabel(t)), static_cast<int>(t));
     type->setCurrentIndex(2);
+    auto* sgn = new QCheckBox(tr("Signé"));
+    sgn->setChecked(true);
     auto* len = new QSpinBox;
     len->setRange(1, 4096);
     len->setValue(16);
@@ -737,6 +1058,7 @@ void MainWindow::addAddressManually()
     form->addRow(tr("Description :"), desc);
     form->addRow(tr("Adresse :"), addr);
     form->addRow(tr("Type :"), type);
+    form->addRow(QString(), sgn);
     form->addRow(tr("Longueur (textes / AOB) :"), len);
     form->addRow(tr("Valeur actuelle :"), preview);
     auto* box = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
@@ -744,6 +1066,7 @@ void MainWindow::addAddressManually()
     auto update = [&] {
         auto t = static_cast<ValueType>(type->currentData().toInt());
         len->setEnabled(!fixedSize(t));
+        sgn->setEnabled(isInteger(t));
         std::string err;
         auto a = evaluateAddress(&proc_, addr->text().toStdString(), &err);
         if (!a) {
@@ -753,15 +1076,20 @@ void MainWindow::addAddressManually()
         size_t n = fixedSize(t) ? fixedSize(t) : static_cast<size_t>(len->value());
         std::vector<uint8_t> b(n);
         preview->setText(QString::fromStdString(hexAddress(*a)) + " = " +
-                         (proc_.readExact(*a, b.data(), n) ? QString::fromStdString(formatValue(t, b.data(), n)) : "??"));
+                         (proc_.readExact(*a, b.data(), n) ? QString::fromStdString(formatValue(t, b.data(), n, false, makeSign(t, sgn->isChecked()))) : "??"));
     };
     connect(addr, &QLineEdit::textChanged, &dlg, update);
-    connect(type, &QComboBox::currentIndexChanged, &dlg, update);
+    connect(type, &QComboBox::currentIndexChanged, &dlg, [&] {
+        sgn->setChecked(isSignedType(static_cast<ValueType>(type->currentData().toInt()), Sign::Default));
+        update();
+    });
+    connect(sgn, &QCheckBox::toggled, &dlg, update);
     connect(box, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
     connect(box, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
     if (dlg.exec() != QDialog::Accepted || addr->text().trimmed().isEmpty()) return;
     auto t = static_cast<ValueType>(type->currentData().toInt());
-    addEntry(desc->text(), addr->text().trimmed(), t, fixedSize(t) ? 0 : len->value());
+    addEntry(desc->text(), addr->text().trimmed(), t, fixedSize(t) ? 0 : len->value(),
+             isInteger(t) ? makeSign(t, sgn->isChecked()) : Sign::Default);
 }
 
 void MainWindow::editScript(int row)
@@ -805,13 +1133,50 @@ void MainWindow::tableContextMenu(const QPoint& pos)
     QMenu m(this);
     if (rows.isEmpty()) {
         m.addAction(tr("Ajouter une adresse…"), this, &MainWindow::addAddressManually);
+        m.addAction(tr("Nouveau groupe…"), this, [this] { newGroup({}); });
         m.exec(tableView_->viewport()->mapToGlobal(pos));
         return;
     }
     const int row = rows.first();
     auto& e = table_->entry(row);
-    if (e.kind == CheatEntry::Script) {
+    if (e.kind == CheatEntry::Group) {
+        m.addAction(tr("Renommer"), this,
+                    [this, row] { tableView_->edit(table_->index(row, CheatTableModel::ColDescription)); });
+        m.addAction(e.collapsed ? tr("Déplier") : tr("Replier"), this,
+                    [this, row] { table_->setCollapsed(row, !table_->entry(row).collapsed); });
+        m.addAction(tr("Dissocier le groupe"), this, [this, row] { table_->ungroup(row); });
+    } else if (e.kind == CheatEntry::Script) {
         m.addAction(tr("Modifier le script…"), this, [this, row] { editScript(row); });
+        // Code modifié par le script : octets réellement écrits s'il est actif, sinon résolus sans rien écrire.
+        auto showInDisasm = [this](uint64_t a) {
+            memoryViewer()->show();
+            viewer_->raise();
+            viewer_->gotoDisasm(a);
+        };
+        const auto* st = e.state.get();
+        if (st && st->enabled && st->backup.size() > 1) {
+            auto* sub = m.addMenu(tr("Afficher dans le désassembleur"));
+            for (auto& b : st->backup) {
+                const uint64_t a = b.first;
+                sub->addAction(QString::fromStdString(proc_.describeAddress(a)).replace('&', "&&"), this,
+                               [showInDisasm, a] { showInDisasm(a); });
+            }
+        } else {
+            m.addAction(tr("Afficher dans le désassembleur"), this, [this, row, showInDisasm] {
+                const auto& en = table_->entry(row);
+                if (en.state && en.state->enabled && !en.state->backup.empty()) return showInDisasm(en.state->backup.front().first);
+                std::string err;
+                auto ranges = PatchScript::patchedRanges(proc_, en.script.toStdString(), &err);
+                if (ranges.empty()) {
+                    QMessageBox::information(this, tr("Afficher dans le désassembleur"),
+                                             err.empty() ? tr("Ce script ne modifie aucun code existant.")
+                                                         : QString::fromStdString(err));
+                    return;
+                }
+                showInDisasm(ranges.front().first);
+            });
+        }
+        m.actions().last()->setEnabled(proc_.isOpen());
     } else {
         m.addAction(tr("Modifier la valeur…"), this, [this, rows] { changeValue(rows); });
         m.addAction(tr("Modifier l'adresse"), this,
@@ -822,6 +1187,7 @@ void MainWindow::tableContextMenu(const QPoint& pos)
                 for (int r : rows) {
                     auto& en = table_->entry(r);
                     if (en.kind != CheatEntry::Value) continue;
+                    // Un signe choisi explicitement est conservé, sinon le nouveau type garde sa lecture habituelle.
                     en.type = t;
                     if (!fixedSize(t) && en.length <= 0) en.length = 16;
                     en.frozen.clear();
@@ -839,6 +1205,19 @@ void MainWindow::tableContextMenu(const QPoint& pos)
         });
         hexA->setCheckable(true);
         hexA->setChecked(e.hex);
+        if (isInteger(e.type)) {
+            auto* signA = m.addAction(tr("Signé"), this, [this, rows](bool on) {
+                for (int r : rows) {
+                    auto& en = table_->entry(r);
+                    if (en.kind != CheatEntry::Value || !isInteger(en.type)) continue;
+                    en.sign = makeSign(en.type, on);
+                    table_->entryChanged(r);
+                }
+                setModified(true);
+            });
+            signA->setCheckable(true);
+            signA->setChecked(isSignedType(e.type, e.sign));
+        }
         auto* fm = m.addMenu(tr("Mode de gel"));
         for (auto mode : {FreezeMode::Normal, FreezeMode::AllowIncrease, FreezeMode::AllowDecrease}) {
             auto* a = fm->addAction(freezeModeLabel(mode), this, [this, rows, mode] {
@@ -861,10 +1240,64 @@ void MainWindow::tableContextMenu(const QPoint& pos)
         }
     }
     m.addSeparator();
+    m.addAction(tr("Grouper la sélection…"), this, [this, rows] { newGroup(rows); });
+    {
+        // Destinations : la racine et chaque groupe qui ne fait pas partie de la sélection.
+        auto* mv = m.addMenu(tr("Déplacer vers"));
+        mv->addAction(tr("(hors de tout groupe)"), this, [this, rows] { table_->moveToGroup(rows, -1); });
+        const QList<int> tops = table_->topRows(rows);
+        for (int g = 0; g < table_->rowCount(); ++g) {
+            const auto& ge = table_->entry(g);
+            if (ge.kind != CheatEntry::Group) continue;
+            bool inside = false;
+            for (int t : tops) inside = inside || (g >= t && g < table_->blockEnd(t));
+            if (inside) continue;
+            mv->addAction(QString(ge.depth * 2, QLatin1Char(' ')) + QString(ge.description).replace('&', "&&"), this,
+                          [this, rows, g] { table_->moveToGroup(rows, g); });
+        }
+    }
     m.addAction(tr("Monter"), this, [this, row] { table_->moveEntry(row, -1); });
     m.addAction(tr("Descendre"), this, [this, row] { table_->moveEntry(row, 1); });
-    m.addAction(tr("Supprimer"), this, [this, rows] { table_->removeEntries(rows); });
+    m.addAction(tr("Supprimer"), this, [this, rows] { removeTableRows(rows); });
     m.exec(tableView_->viewport()->mapToGlobal(pos));
+}
+
+void MainWindow::removeTableRows(const QList<int>& rows)
+{
+    // Supprimer un groupe emporte son contenu : on le dit avant.
+    int extra = 0;
+    QString name;
+    for (int r : table_->topRows(rows))
+        if (table_->hasChildren(r)) {
+            if (name.isEmpty()) name = table_->entry(r).description;
+            for (int i = r + 1; i < table_->blockEnd(r); ++i)
+                if (!rows.contains(i)) ++extra;
+        }
+    if (extra > 0 &&
+        QMessageBox::question(this, tr("Supprimer"),
+                              tr("« %1 » contient %2 autre(s) ligne(s) qui seront supprimées aussi. Continuer ?\n\n"
+                                 "Pour garder le contenu, utilisez « Dissocier le groupe ».")
+                                  .arg(name)
+                                  .arg(extra)) != QMessageBox::Yes)
+        return;
+    table_->removeEntries(rows);
+}
+
+void MainWindow::newGroup(const QList<int>& rows)
+{
+    bool ok = false;
+    const QString name = QInputDialog::getText(this, tr("Nouveau groupe"), tr("Nom du groupe :"), QLineEdit::Normal,
+                                               tr("Nouveau groupe"), &ok);
+    if (!ok || name.trimmed().isEmpty()) return;
+    const int row = table_->groupRows(rows, name.trimmed());
+    tableView_->selectRow(row);
+    tableView_->scrollTo(table_->index(row, 0));
+}
+
+void MainWindow::applyCollapsedRows()
+{
+    const auto hidden = table_->hiddenRows();
+    for (int r = 0; r < table_->rowCount(); ++r) tableView_->setRowHidden(r, hidden[static_cast<size_t>(r)]);
 }
 
 void MainWindow::resultsContextMenu(const QPoint& pos)
@@ -898,7 +1331,12 @@ MemoryViewer* MainWindow::memoryViewer()
             addEntry(tr("Sans description"), QString::fromStdString(hexAddress(a)), t);
         });
         connect(viewer_, &MemoryViewer::addScript, this, &MainWindow::addScriptEntry);
+        viewer_->setTable(table_);
         connect(viewer_, &MemoryViewer::watch, this, &MainWindow::openWatch);
+        connect(viewer_, &MemoryViewer::dissect, this, [this](uint64_t a) { openStructure(QString::fromStdString(hexAddress(a))); });
+        connect(viewer_, &MemoryViewer::showRegions, this, &MainWindow::openRegions);
+        connect(viewer_, &MemoryViewer::debuggerChanged, this, &MainWindow::updateProcessUi);
+        viewer_->setDebugger(debugSession());
     }
     return viewer_;
 }
@@ -913,8 +1351,9 @@ void MainWindow::openPointerScan(uint64_t target)
         pointerDlg_ = new PointerScanDialog(proc_, this);
         pointerDlg_->setAttribute(Qt::WA_DeleteOnClose);
         connect(pointerDlg_, &PointerScanDialog::addToTable, this, [this](const QString& d, const QString& expr) {
-            ValueType t = scanner_ && scanner_->hasResults() ? scanner_->valueType() : ValueType::Int32;
-            addEntry(d, expr, t, scanner_ ? static_cast<int>(scanner_->valueSize()) : 0);
+            const bool scanned = scanner_ && scanner_->hasResults();
+            ValueType t = scanned ? scanner_->valueType() : ValueType::Int32;
+            addEntry(d, expr, t, scanner_ ? static_cast<int>(scanner_->valueSize()) : 0, scanned ? scanSign() : Sign::Default);
         });
     }
     if (target) pointerDlg_->setTarget(target);
@@ -928,6 +1367,9 @@ void MainWindow::openWatch(uint64_t address, int size, WatchKind kind)
     auto* dlg = new WatchDialog(proc_, address, size, kind, this);
     connect(dlg, &WatchDialog::showDisassembly, this, [this](uint64_t a) { memoryViewer()->gotoDisasm(a); });
     connect(dlg, &WatchDialog::addScript, this, &MainWindow::addScriptEntry);
+    connect(dlg, &WatchDialog::registersSeen, this, [this](uint64_t ip, const CpuRegisters& regs) {
+        if (viewer_) viewer_->setLastRegisters(ip, regs);
+    });
     dlg->show();
 }
 

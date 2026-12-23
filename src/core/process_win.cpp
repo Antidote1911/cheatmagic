@@ -136,7 +136,7 @@ bool Process::isAlive() const
     return GetExitCodeProcess(static_cast<HANDLE>(d->handle), &code) && code == STILL_ACTIVE;
 }
 
-size_t Process::read(uint64_t address, void* buffer, size_t size) const
+size_t Process::readRaw(uint64_t address, void* buffer, size_t size) const
 {
     if (!d->handle || size == 0) return 0;
     SIZE_T n = 0;
@@ -157,7 +157,7 @@ size_t Process::read(uint64_t address, void* buffer, size_t size) const
     return total;
 }
 
-bool Process::write(uint64_t address, const void* buffer, size_t size)
+bool Process::writeRaw(uint64_t address, const void* buffer, size_t size)
 {
     if (!d->handle || size == 0) return false;
     HANDLE h = static_cast<HANDLE>(d->handle);
@@ -228,6 +228,50 @@ std::vector<ModuleInfo> Process::platformModules() const
     }
     CloseHandle(snap);
     return mods;
+}
+
+std::optional<uint64_t> Process::allocate(size_t size, uint64_t nearAddress)
+{
+    if (!d->handle || size == 0) return std::nullopt;
+    HANDLE h = static_cast<HANDLE>(d->handle);
+    // Trous libres connus de VirtualQueryEx (régions MEM_FREE), granularité d'allocation 64 Kio.
+    std::vector<MemoryRegion> used;
+    uint64_t addr = 0;
+    MEMORY_BASIC_INFORMATION mbi;
+    while (VirtualQueryEx(h, reinterpret_cast<LPCVOID>(addr), &mbi, sizeof(mbi)) == sizeof(mbi)) {
+        const uint64_t base = reinterpret_cast<uint64_t>(mbi.BaseAddress), next = base + mbi.RegionSize;
+        if (next <= addr) break;
+        addr = next;
+        if (mbi.State != MEM_FREE) {
+            MemoryRegion r;
+            r.base = base;
+            r.size = mbi.RegionSize;
+            used.push_back(r);
+        }
+    }
+    const uint64_t highest = d->is64 ? 0x7FFFFFFE0000ull : 0x7FFE0000ull;
+    auto candidates = nearAddress ? allocationCandidates(used, size, nearAddress, 0x10000, 0x10000, highest) : std::vector<uint64_t>{};
+    candidates.push_back(0);
+    for (uint64_t c : candidates) {
+        void* p = VirtualAllocEx(h, reinterpret_cast<LPVOID>(c), size, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
+        if (p) return reinterpret_cast<uint64_t>(p);
+    }
+    d->setError(T("Allocation impossible dans le processus."));
+    return std::nullopt;
+}
+
+std::optional<uint64_t> Process::callFunction(uint64_t, const std::array<uint64_t, 6>&, std::string* error)
+{
+    if (error) *error = T("Appel de fonction à distance non disponible sous Windows.");
+    return std::nullopt;
+}
+
+bool Process::release(uint64_t address, size_t)
+{
+    if (!d->handle || !address) return false;
+    if (VirtualFreeEx(static_cast<HANDLE>(d->handle), reinterpret_cast<LPVOID>(address), 0, MEM_RELEASE)) return true;
+    d->setError(T("Libération impossible."));
+    return false;
 }
 
 bool Process::suspend()

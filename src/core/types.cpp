@@ -299,6 +299,14 @@ bool intFitsType(ValueType t, int64_t v)
     return v >= -(int64_t(1) << (bits - 1)) && v < (int64_t(1) << bits);
 }
 
+bool intInRange(ValueType t, int64_t v, bool isSigned)
+{
+    const size_t bits = fixedSize(t) * 8;
+    if (bits == 0 || bits >= 64) return true;
+    if (isSigned) return v >= -(int64_t(1) << (bits - 1)) && v < (int64_t(1) << (bits - 1));
+    return v >= 0 && v < (int64_t(1) << bits);
+}
+
 std::optional<std::vector<uint8_t>> encodeValue(ValueType t, std::string_view text, bool hex)
 {
     std::vector<uint8_t> out;
@@ -348,25 +356,26 @@ std::optional<std::vector<uint8_t>> encodeValue(ValueType t, std::string_view te
     return std::nullopt;
 }
 
-std::string formatValue(ValueType t, const uint8_t* d, size_t len, bool hex)
+std::string formatValue(ValueType t, const uint8_t* d, size_t len, bool hex, Sign sign)
 {
     if (!d) return "??";
     auto need = fixedSize(t);
     if (need && len < need) return "??";
     switch (t) {
     case ValueType::Byte:
-        return hex ? toHex(d, 1) : std::to_string(d[0]);
-    case ValueType::Int16: {
-        int16_t v; std::memcpy(&v, d, 2);
-        return hex ? hexAddress(static_cast<uint16_t>(v)).substr(4) : std::to_string(v);
-    }
-    case ValueType::Int32: {
-        int32_t v; std::memcpy(&v, d, 4);
-        return hex ? hexAddress(static_cast<uint32_t>(v)) : std::to_string(v);
-    }
+    case ValueType::Int16:
+    case ValueType::Int32:
     case ValueType::Int64: {
-        int64_t v; std::memcpy(&v, d, 8);
-        return hex ? hexAddress(static_cast<uint64_t>(v)) : std::to_string(v);
+        uint64_t u = 0;
+        std::memcpy(&u, d, need); // petit-boutiste
+        if (hex) {
+            if (need == 1) return toHex(d, 1);
+            auto s = hexAddress(u);
+            return need == 2 ? s.substr(4) : s;
+        }
+        if (!isSignedType(t, sign)) return std::to_string(u);
+        if (need < 8 && (u >> (need * 8 - 1)) & 1) u |= ~uint64_t(0) << (need * 8); // extension de signe
+        return std::to_string(static_cast<int64_t>(u));
     }
     case ValueType::Float: {
         float v; std::memcpy(&v, d, 4);

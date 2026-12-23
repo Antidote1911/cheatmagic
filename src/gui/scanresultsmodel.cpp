@@ -48,8 +48,9 @@ QVariant ScanResultsModel::data(const QModelIndex& index, int role) const
     return {};
 }
 
-void ScanResultsModel::setResults(std::vector<ScanHit> hits, ValueType type, bool hex)
+void ScanResultsModel::setResults(std::vector<ScanHit> hits, ValueType type, bool hex, Sign sign)
 {
+    sign_ = sign;
     beginResetModel();
     hits_ = std::move(hits);
     type_ = type;
@@ -73,18 +74,19 @@ void ScanResultsModel::setResults(std::vector<ScanHit> hits, ValueType type, boo
         }
         addrText_.push_back(text);
         isStatic_.push_back(st);
-        previous_.push_back(QString::fromStdString(formatValue(type, h.value.data(), h.value.size(), hex)));
+        previous_.push_back(QString::fromStdString(formatValue(type, h.value.data(), h.value.size(), hex, sign)));
     }
     current_ = previous_;
     endResetModel();
 }
 
-void ScanResultsModel::setHex(bool hex)
+void ScanResultsModel::setFormat(bool hex, Sign sign)
 {
-    if (hex == hex_) return;
+    if (hex == hex_ && sign == sign_) return;
     hex_ = hex;
+    sign_ = sign;
     for (size_t i = 0; i < hits_.size(); ++i)
-        previous_[i] = QString::fromStdString(formatValue(type_, hits_[i].value.data(), hits_[i].value.size(), hex));
+        previous_[i] = QString::fromStdString(formatValue(type_, hits_[i].value.data(), hits_[i].value.size(), hex, sign));
     refreshValues(0, rowCount() - 1);
 }
 
@@ -110,7 +112,7 @@ void ScanResultsModel::refreshValues(int firstRow, int lastRow)
         auto& h = hits_[static_cast<size_t>(r)];
         buf.resize(h.value.size());
         if (proc_.readExact(h.address, buf.data(), buf.size()))
-            current_[static_cast<size_t>(r)] = QString::fromStdString(formatValue(type_, buf.data(), buf.size(), hex_));
+            current_[static_cast<size_t>(r)] = QString::fromStdString(formatValue(type_, buf.data(), buf.size(), hex_, sign_));
         else
             current_[static_cast<size_t>(r)] = QStringLiteral("??");
     }

@@ -2,10 +2,13 @@
 // (registres de débogage x86 DR0-DR7 ; ptrace sous Linux, API de débogage sous Windows).
 #pragma once
 
+#include <array>
 #include <atomic>
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <memory>
+#include <optional>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -22,12 +25,42 @@ struct CpuRegisters {
     std::string toString(bool is64) const;
 };
 
+// Adresse calculée à chaque passage sur une instruction surveillée en exécution.
+struct ProbedAddress {
+    uint64_t address = 0;
+    uint64_t count = 0;
+    CpuRegisters regs; // registres lors du dernier passage
+};
+
 struct WatchHit {
     uint64_t ip = 0;     // adresse renvoyée par le CPU (après l'instruction pour écriture/accès)
     uint64_t count = 0;
     uint32_t threadId = 0;
     CpuRegisters regs;   // registres lors du dernier passage
 };
+
+// Débogueur attaché à un processus (implémenté par DebugSession, bibliothèque du désassembleur) : le
+// Process et les surveillances passent par lui tant qu'il est attaché, car un seul traceur est permis.
+class DebugHooks {
+public:
+    virtual ~DebugHooks() = default;
+    // Remet les octets d'origine sous les points d'arrêt logiciels.
+    virtual void maskRead(uint64_t address, void* buffer, size_t size) const = 0;
+    // Écrit en conservant les points d'arrêt logiciels (les octets d'origine mémorisés sont mis à jour).
+    virtual bool writeThrough(uint64_t address, const void* buffer, size_t size) = 0;
+    // Appel système exécuté par un thread du processus (Linux).
+    virtual std::optional<uint64_t> remoteSyscall(long nr, const std::array<uint64_t, 6>& args, std::string* error) = 0;
+    // Point d'arrêt matériel qui appelle onHit puis laisse le jeu continuer ; onRemoved est appelé si
+    // le débogueur se détache avant removeLogBreakpoint. Renvoie l'identifiant (0 : échec).
+    virtual int addLogBreakpoint(uint64_t address, WatchKind kind, int length,
+                                 std::function<void(const CpuRegisters&, uint32_t)> onHit,
+                                 std::function<void()> onRemoved, std::string* error) = 0;
+    virtual void removeLogBreakpoint(int id) = 0;
+};
+
+// Débogueur attaché au processus 'pid', s'il y en a un.
+DebugHooks* debugHooksFor(uint32_t pid);
+void registerDebugHooks(uint32_t pid, DebugHooks* hooks); // nullptr : retire
 
 class Watcher {
 public:
@@ -40,6 +73,10 @@ public:
     bool running() const { return running_; }
     std::string error() const;
     std::vector<WatchHit> hits() const;
+    // Exécution uniquement, à appeler avant start() : 'probe' reçoit les registres de chaque passage
+    // (avant l'instruction) et renvoie l'adresse visée ; les adresses distinctes sont comptées.
+    void setAddressProbe(std::function<std::optional<uint64_t>(const CpuRegisters&)> probe) { probe_ = std::move(probe); }
+    std::vector<ProbedAddress> probed() const;
     uint64_t address() const { return address_; }
     WatchKind kind() const { return kind_; }
 
@@ -50,6 +87,11 @@ private:
     std::atomic<bool> running_{false}, stop_{false}, ready_{false};
     mutable std::mutex mtx_;
     std::map<uint64_t, WatchHit> hits_;
+    std::map<uint64_t, ProbedAddress> probed_;
+    std::function<std::optional<uint64_t>(const CpuRegisters&)> probe_;
+    void record(const CpuRegisters& regs, uint32_t threadId); // sous mtx_
+    DebugHooks* hooks_ = nullptr; // surveillance confiée au débogueur attaché
+    int hookId_ = 0;
     std::string error_;
     uint32_t pid_ = 0;
     uint64_t address_ = 0;

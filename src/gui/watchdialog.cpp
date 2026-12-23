@@ -1,5 +1,6 @@
 #include "watchdialog.h"
 
+#include "patchdialog.h"
 #include "process.hpp"
 #include "style.h"
 #include "types.hpp"
@@ -49,8 +50,8 @@ WatchDialog::WatchDialog(Process& proc, uint64_t address, int size, WatchKind ki
     auto* buttons = new QHBoxLayout;
     stopBtn_ = new QPushButton(tr("Arrêter"));
     auto* disBtn = new QPushButton(tr("Voir dans le désassembleur"));
-    auto* nopBtn = new QPushButton(tr("Créer un script NOP"));
-    nopBtn->setToolTip(tr("Ajoute à la table un script (avec signature AOB) qui neutralise cette instruction."));
+    auto* nopBtn = new QPushButton(tr("Créer un script…"));
+    nopBtn->setToolTip(tr("Ouvre la modification de l'instruction : NOP ou nouveau code, puis script pour la table."));
     buttons->addWidget(stopBtn_);
     buttons->addStretch();
     buttons->addWidget(disBtn);
@@ -84,7 +85,7 @@ WatchDialog::WatchDialog(Process& proc, uint64_t address, int size, WatchKind ki
     };
     connect(disBtn, &QPushButton::clicked, this, showDis);
     connect(table_, &QTableWidget::cellDoubleClicked, this, showDis);
-    connect(nopBtn, &QPushButton::clicked, this, &WatchDialog::createNopScript);
+    connect(nopBtn, &QPushButton::clicked, this, &WatchDialog::createScript);
     auto* t = new QTimer(this);
     connect(t, &QTimer::timeout, this, &WatchDialog::refresh);
     t->start(250);
@@ -111,6 +112,8 @@ void WatchDialog::refresh()
     if (hits.empty() && hits_.empty()) return;
     int cur = table_->currentRow();
     hits_ = std::move(hits);
+    if (kind_ == WatchKind::Execute)
+        for (auto& h : hits_) emit registersSeen(h.ip, h.regs);
     table_->setRowCount(static_cast<int>(hits_.size()));
     for (int r = 0; r < static_cast<int>(hits_.size()); ++r) {
         const auto& h = hits_[static_cast<size_t>(r)];
@@ -128,33 +131,12 @@ void WatchDialog::refresh()
     if (cur < 0 && !hits_.empty()) table_->selectRow(0);
 }
 
-void WatchDialog::createNopScript()
+void WatchDialog::createScript()
 {
     int row = table_->currentRow();
     if (row < 0 || row >= static_cast<int>(hits_.size())) return;
-    uint64_t ia = instructionAddress(hits_[static_cast<size_t>(row)]);
-    auto ins = disassembleOne(proc_, ia);
-    std::string mod, err;
-    auto sig = makeSignature(proc_, ia, &mod, &err);
-    if (!ins || !sig) {
-        QMessageBox::warning(this, tr("Script"), QString::fromStdString(err));
-        return;
-    }
-    QString name = QStringLiteral("cm_%1").arg(ia & 0xFFFFFF, 6, 16, QLatin1Char('0'));
-    QString script = QStringLiteral("[ENABLE]\n"
-                                    "// Neutralise : %1\n"
-                                    "aobscanmodule(%2, %3, %4)\n"
-                                    "registersymbol(%2)\n"
-                                    "%2:\n"
-                                    "  nop %5\n"
-                                    "\n"
-                                    "[DISABLE]\n"
-                                    "%2:\n"
-                                    "  db %6\n"
-                                    "unregistersymbol(%2)\n")
-                         .arg(QString::fromStdString(ins->text()), name, QString::fromStdString(mod),
-                              QString::fromStdString(*sig), QString::number(ins->bytes.size(), 16),
-                              QString::fromStdString(toHex(ins->bytes.data(), ins->bytes.size())));
-    emit addScript(tr("NOP : %1").arg(QString::fromStdString(ins->text())), script);
+    PatchDialog dlg(proc_, instructionAddress(hits_[static_cast<size_t>(row)]), false, {}, this);
+    if (!dlg.valid() || dlg.exec() != QDialog::Accepted || dlg.choice() != PatchDialog::Choice::Script) return;
+    emit addScript(dlg.scriptDescription(), dlg.script());
     status_->setText(tr("Script ajouté à la table : cochez-le pour l'activer."));
 }

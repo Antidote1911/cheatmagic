@@ -1,0 +1,18 @@
+{
+    "entries": [
+        {
+            "address": "[\"chenille-neon\"+271E88]+BD8",
+            "description": "Pointeur chenille-neon+271E88 -> BD8",
+            "kind": "value",
+            "type": "int32"
+        },
+        {
+            "description": "Patch : sub eax, 0",
+            "kind": "script",
+            "script": "[ENABLE]\n// sub eax, 1  ->  sub eax, 0\naobscanmodule(cm_f06e81, chenille-neon, 83 E8 01 0F 42 C1)\nregistersymbol(cm_f06e81)\ncm_f06e81:\n  db 83 E8 00\n\n[DISABLE]\ncm_f06e81:\n  db 83 E8 01\nunregistersymbol(cm_f06e81)\n"
+        }
+    ],
+    "format": "cheatmagic-table",
+    "process": "chenille-neon",
+    "version": 2
+}

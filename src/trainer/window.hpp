@@ -11,6 +11,7 @@ struct WinEvent {
     enum Type { Close, MouseDown, MouseMove, MouseLeave, Wheel, Key } type;
     int x = 0, y = 0;
     int value = 0; // Wheel : +1 haut / -1 bas ; Key : code evdev (Linux)
+    int mods = 0;  // Key : modificateurs enfoncés (bits cm::kHotkey*)
 };
 
 class Window {

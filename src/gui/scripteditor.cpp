@@ -25,7 +25,7 @@ public:
         kw.setFontWeight(QFont::Bold);
         rules_.push_back({QRegularExpression(
                               QStringLiteral("\\b(aobscan|aobscanmodule|aobscanregion|define|registersymbol|"
-                                             "unregistersymbol|readmem|label|alloc|dealloc|fullaccess)\\b"),
+                                             "unregistersymbol|readmem|label|alloc|globalalloc|dealloc|fullaccess)\\b"),
                               QRegularExpression::CaseInsensitiveOption),
                           kw});
         QTextCharFormat data;
@@ -110,7 +110,12 @@ ScriptEditor::ScriptEditor(cm::Process& proc, const QString& description, const 
                "<b>Recherche</b> : <tt>aobscan(nom, 48 8B ?? 05)</tt>, <tt>aobscanmodule(nom, game.exe, motif)</tt>, "
                "<tt>aobscanregion(nom, début, fin, motif)</tt><br>"
                "<b>Symboles</b> : <tt>define(nom, expr)</tt>, <tt>registersymbol(nom)</tt>, "
-               "<tt>unregistersymbol(nom)</tt><br><br>"
+               "<tt>unregistersymbol(nom)</tt><br>"
+               "<b>Injection de code</b> : <tt>alloc(newmem, 1000, game.exe)</tt> réserve de la mémoire "
+               "exécutable près du module, <tt>label(retour)</tt> déclare une étiquette, <tt>dealloc(newmem)</tt> "
+               "la libère à la désactivation.<br>"
+               "<b>Assembleur</b> : toute autre ligne est une instruction x86 (<tt>mov [rax+10], #99</tt>, "
+               "<tt>jmp retour</tt>, <tt>call \"game.exe\"+1234</tt>).<br><br>"
                "Les nombres sont en hexadécimal par défaut (comme Cheat Engine). Commentaires : // ou { }."));
     });
 }

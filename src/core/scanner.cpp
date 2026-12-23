@@ -78,12 +78,14 @@ struct Matcher {
     ScanType scan = ScanType::Exact;
     ValueType type = ValueType::Int32;
     size_t size = 4;
+    bool isSigned = true;
     int64_t i1 = 0, i2 = 0;
     double d1 = 0, d2 = 0, tol = 0;
     int decimals = -1;
     FloatRounding rounding = FloatRounding::Rounded;
     Pattern pat;
     bool caseSensitive = true;
+    bool invert = false;
 };
 
 int decimalsOf(std::string_view s)
@@ -109,6 +111,8 @@ bool buildMatcher(const ScanParams& p, Matcher& m, std::string* err)
     m.type = p.type;
     m.rounding = p.rounding;
     m.caseSensitive = p.caseSensitive;
+    m.invert = p.invert && p.scan != ScanType::Unknown;
+    m.isSigned = isSignedType(p.type, p.sign);
     if (isNumeric(p.type)) {
         m.size = fixedSize(p.type);
         auto parseOne = [&](const std::string& txt, int64_t& iv, double& dv) -> bool {
@@ -135,6 +139,15 @@ bool buildMatcher(const ScanParams& p, Matcher& m, std::string* err)
                 return fail(T("Valeur hors limites pour ce type : « ") + p.value1 + " »");
             if (scanTypeNeedsTwoValues(p.scan) && !intFitsType(p.type, m.i2))
                 return fail(T("Seconde valeur hors limites pour ce type : « ") + p.value2 + " »");
+            // Comparaisons d'ordre : la borne doit exister dans le type tel qu'il est lu (300 n'est
+            // pas un octet signé). En hexa, la saisie est un motif de bits (FFFFFFFF = -1).
+            const bool ordered = p.scan == ScanType::Greater || p.scan == ScanType::Less || p.scan == ScanType::Between;
+            if (ordered && !p.hex) {
+                if (!intInRange(p.type, m.i1, m.isSigned))
+                    return fail(T("Valeur hors limites pour ce type : « ") + p.value1 + " »");
+                if (scanTypeNeedsTwoValues(p.scan) && !intInRange(p.type, m.i2, m.isSigned))
+                    return fail(T("Seconde valeur hors limites pour ce type : « ") + p.value2 + " »");
+            }
         }
         m.decimals = decimalsOf(p.value1);
         m.tol = m.decimals < 0 ? 0.0 : 0.5 * std::pow(10.0, -m.decimals);
@@ -196,12 +209,13 @@ template <class T> inline bool testFirst(const Matcher& m, T v)
         default: return false;
         }
     } else {
-        const int64_t sv = static_cast<int64_t>(v);
+        // Bornes ramenées dans T : la comparaison est signée ou non selon T.
+        const T a = static_cast<T>(m.i1);
         switch (m.scan) {
-        case ScanType::Exact: return v == static_cast<T>(m.i1);
-        case ScanType::Greater: return sv > m.i1;
-        case ScanType::Less: return sv < m.i1;
-        case ScanType::Between: return sv >= m.i1 && sv <= m.i2;
+        case ScanType::Exact: return v == a;
+        case ScanType::Greater: return v > a;
+        case ScanType::Less: return v < a;
+        case ScanType::Between: return v >= a && v <= static_cast<T>(m.i2);
         case ScanType::Unknown: return true;
         default: return false;
         }
@@ -248,21 +262,21 @@ inline bool testPattern(const Matcher& m, const uint8_t* p)
 template <class T> inline bool testPair(const Matcher& m, const uint8_t* np, const uint8_t* op)
 {
     if constexpr (std::is_void_v<T>) {
-        if (m.scan == ScanType::Changed) return std::memcmp(np, op, m.size) != 0;
-        if (m.scan == ScanType::Unchanged) return std::memcmp(np, op, m.size) == 0;
-        return testPattern(m, np);
+        if (m.scan == ScanType::Changed) return (std::memcmp(np, op, m.size) != 0) != m.invert;
+        if (m.scan == ScanType::Unchanged) return (std::memcmp(np, op, m.size) == 0) != m.invert;
+        return testPattern(m, np) != m.invert;
     } else {
-        return testNext<T>(m, ld<T>(np), ld<T>(op));
+        return testNext<T>(m, ld<T>(np), ld<T>(op)) != m.invert;
     }
 }
 
-template <class F> void dispatch(ValueType t, F&& f)
+template <class F> void dispatch(ValueType t, bool isSigned, F&& f)
 {
     switch (t) {
-    case ValueType::Byte: f.template operator()<uint8_t>(); break;
-    case ValueType::Int16: f.template operator()<int16_t>(); break;
-    case ValueType::Int32: f.template operator()<int32_t>(); break;
-    case ValueType::Int64: f.template operator()<int64_t>(); break;
+    case ValueType::Byte: isSigned ? f.template operator()<int8_t>() : f.template operator()<uint8_t>(); break;
+    case ValueType::Int16: isSigned ? f.template operator()<int16_t>() : f.template operator()<uint16_t>(); break;
+    case ValueType::Int32: isSigned ? f.template operator()<int32_t>() : f.template operator()<uint32_t>(); break;
+    case ValueType::Int64: isSigned ? f.template operator()<int64_t>() : f.template operator()<uint64_t>(); break;
     case ValueType::Float: f.template operator()<float>(); break;
     case ValueType::Double: f.template operator()<double>(); break;
     default: f.template operator()<void>(); break;
@@ -342,7 +356,7 @@ bool firstChunk(const Process& proc, const Chunk& c, const Matcher& m, uint32_t 
                 fi = static_cast<long>(i);
                 break;
             }
-        if (fi >= 0 && step == 1) {
+        if (fi >= 0 && step == 1 && !m.invert) {
             const uint8_t needle = m.pat.bytes[fi];
             size_t off = 0;
             while (off < lastOff) {
@@ -355,11 +369,11 @@ bool firstChunk(const Process& proc, const Chunk& c, const Matcher& m, uint32_t 
             }
         } else {
             for (size_t off = 0; off < lastOff; off += step)
-                if (testPattern(m, data + off)) pushHit(out, c.base + off, data + off, vs);
+                if (testPattern(m, data + off) != m.invert) pushHit(out, c.base + off, data + off, vs);
         }
     } else {
         for (size_t off = 0; off < lastOff; off += step)
-            if (testFirst<T>(m, ld<T>(data + off))) pushHit(out, c.base + off, data + off, vs);
+            if (testFirst<T>(m, ld<T>(data + off)) != m.invert) pushHit(out, c.base + off, data + off, vs);
     }
     return true;
 }
@@ -510,7 +524,7 @@ bool Scanner::firstScan(const ScanParams& p, std::string* err)
     outOfMemory_ = false;
     const bool paused = p.pauseWhileScanning && !proc_.isSuspended() && proc_.suspend();
     std::vector<ResultBlock> out(chunks.size());
-    dispatch(p.type, [&]<class T>() {
+    dispatch(p.type, m.isSigned, [&]<class T>() {
         parallelFor(chunks.size(), [&](size_t i) {
             if (cancel_) return;
             thread_local std::vector<uint8_t> buf;
@@ -575,7 +589,7 @@ bool Scanner::nextScan(const ScanParams& p0, std::string* err)
     outOfMemory_ = false;
     const bool paused = p.pauseWhileScanning && !proc_.isSuspended() && proc_.suspend();
     std::vector<ResultBlock> out(blocks_.size());
-    dispatch(type_, [&]<class T>() {
+    dispatch(type_, m.isSigned, [&]<class T>() {
         parallelFor(blocks_.size(), [&](size_t i) {
             if (cancel_) return;
             const auto& b = blocks_[i];

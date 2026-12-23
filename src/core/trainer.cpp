@@ -59,15 +59,34 @@ struct Reader {
 
 } // namespace
 
+bool hotkeyValid(HotKey k)
+{
+    const auto raw = static_cast<uint16_t>(k);
+    if (raw & ~(0xFF | kHotkeyModMask)) return false;
+    const int v = raw & 0xFF;
+    if (v == 0) return raw == 0; // pas de modificateur sans touche
+    return (v >= 1 && v <= 12) || (v >= 20 && v <= 29) || (v >= 40 && v <= 49) || (v >= 60 && v <= 85);
+}
+
+std::string hotkeyModsName(uint16_t mods)
+{
+    std::string s;
+    if (mods & kHotkeyCtrl) s += "Ctrl+";
+    if (mods & kHotkeyAlt) s += "Alt+";
+    if (mods & kHotkeyShift) s += T("Maj+");
+    return s;
+}
+
 std::string hotkeyName(HotKey k)
 {
-    auto v = static_cast<int>(k);
     if (k == HotKey::None) return T("(aucun)");
-    if (v >= 1 && v <= 12) return "F" + std::to_string(v);
-    if (v >= 20 && v <= 29) return T("Pavé num ") + std::to_string(v - 20);
-    if (v >= 40 && v <= 49) return std::to_string(v - 40);
-    if (v >= 60 && v <= 85) return std::string(1, static_cast<char>('A' + v - 60));
-    return "?";
+    if (!hotkeyValid(k)) return "?";
+    const int v = static_cast<int>(hotkeyBase(k));
+    std::string s = hotkeyModsName(hotkeyMods(k));
+    if (v <= 12) return s + "F" + std::to_string(v);
+    if (v <= 29) return s + T("Pavé num ") + std::to_string(v - 20);
+    if (v <= 49) return s + std::to_string(v - 40);
+    return s + std::string(1, static_cast<char>('A' + v - 60));
 }
 
 std::vector<HotKey> allHotkeys()
@@ -106,7 +125,8 @@ std::vector<uint8_t> serializeTrainer(const TrainerConfig& cfg)
         w.str(c.address);
         w.u8(static_cast<uint8_t>(c.type));
         w.str(c.value);
-        w.u8(c.hex ? 1 : 0);
+        // Octet d'options : bit 0 = hexa, bits 1-2 = signe (absent des anciens trainers = Default).
+        w.u8(static_cast<uint8_t>((c.hex ? 1 : 0) | (static_cast<uint8_t>(c.sign) << 1)));
         w.str(c.script);
     }
     w.u32(cfg.accent);
@@ -144,10 +164,12 @@ std::optional<TrainerConfig> deserializeTrainer(const std::vector<uint8_t>& data
         c.address = r.str();
         c.type = static_cast<ValueType>(r.u8());
         c.value = r.str();
-        c.hex = r.u8() != 0;
+        const uint8_t opts = r.u8();
+        c.hex = opts & 1;
+        c.sign = static_cast<Sign>((opts >> 1) & 3);
         c.script = r.str();
         // Valeurs d'énumération forgées ou corrompues : refusées.
-        if (hotkeyName(c.key) == "?" || static_cast<uint8_t>(c.action) > static_cast<uint8_t>(TrainerAction::AddValue) ||
+        if (!hotkeyValid(c.key) || opts > 5 || static_cast<uint8_t>(c.action) > static_cast<uint8_t>(TrainerAction::AddValue) ||
             c.type > ValueType::ByteArray)
             return std::nullopt;
         cfg.cheats.push_back(std::move(c));

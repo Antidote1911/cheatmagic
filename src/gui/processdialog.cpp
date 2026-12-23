@@ -2,10 +2,12 @@
 
 #include "process.hpp"
 
+#include <QCheckBox>
 #include <QDialogButtonBox>
 #include <QHeaderView>
 #include <QLineEdit>
 #include <QPushButton>
+#include <QSettings>
 #include <QTreeWidget>
 #include <QVBoxLayout>
 
@@ -25,6 +27,11 @@ ProcessDialog::ProcessDialog(QWidget* parent) : QDialog(parent)
     tree_->setAlternatingRowColors(true);
     tree_->header()->setSectionResizeMode(2, QHeaderView::Stretch);
     lay->addWidget(tree_);
+    debug_ = new QCheckBox(tr("Attacher le débogueur"));
+    debug_->setToolTip(tr("Ouvre aussi le visualiseur mémoire avec le débogueur attaché (points d'arrêt, pas à pas). "
+                          "Le jeu continue de tourner."));
+    debug_->setChecked(QSettings().value("attachDebuggerOnOpen", false).toBool());
+    lay->addWidget(debug_);
     auto* box = new QDialogButtonBox(QDialogButtonBox::Open | QDialogButtonBox::Cancel);
     auto* refreshBtn = box->addButton(tr("Rafraîchir"), QDialogButtonBox::ActionRole);
     lay->addWidget(box);
@@ -36,6 +43,7 @@ ProcessDialog::ProcessDialog(QWidget* parent) : QDialog(parent)
         auto* it = tree_->currentItem();
         if (!it || it->isHidden()) return;
         pid_ = it->data(0, Qt::UserRole).toUInt();
+        QSettings().setValue("attachDebuggerOnOpen", debug_->isChecked());
         QDialog::accept();
     };
     connect(box, &QDialogButtonBox::accepted, this, accept);
@@ -43,6 +51,8 @@ ProcessDialog::ProcessDialog(QWidget* parent) : QDialog(parent)
     refresh();
     filter_->setFocus();
 }
+
+bool ProcessDialog::attachDebugger() const { return debug_->isChecked(); }
 
 void ProcessDialog::refresh()
 {

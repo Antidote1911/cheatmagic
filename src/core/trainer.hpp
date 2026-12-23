@@ -22,7 +22,24 @@ enum class HotKey : uint16_t {
     Key0 = 40, Key1, Key2, Key3, Key4, Key5, Key6, Key7, Key8, Key9,
     KeyA = 60, // ... KeyZ = 85
 };
+// Modificateurs : bits ajoutés à la touche (Ctrl+F1 = F1 | kHotkeyCtrl). Un raccourci ne se
+// déclenche que si les modificateurs enfoncés sont exactement ceux demandés.
+constexpr uint16_t kHotkeyCtrl = 0x100, kHotkeyAlt = 0x200, kHotkeyShift = 0x400;
+constexpr uint16_t kHotkeyModMask = kHotkeyCtrl | kHotkeyAlt | kHotkeyShift;
+constexpr HotKey hotkeyBase(HotKey k) { return static_cast<HotKey>(static_cast<uint16_t>(k) & 0xFF); }
+constexpr uint16_t hotkeyMods(HotKey k) { return static_cast<uint16_t>(k) & kHotkeyModMask; }
+// Sans touche, pas de raccourci : les modificateurs seuls donnent None.
+constexpr HotKey makeHotkey(HotKey base, uint16_t mods)
+{
+    return hotkeyBase(base) == HotKey::None
+               ? HotKey::None
+               : static_cast<HotKey>(static_cast<uint16_t>(hotkeyBase(base)) | (mods & kHotkeyModMask));
+}
+bool hotkeyValid(HotKey k);
+// "Ctrl+Maj+F1" ; modificateurs seuls avec hotkeyModsName ("" sans modificateur).
 std::string hotkeyName(HotKey k);
+std::string hotkeyModsName(uint16_t mods);
+// Touches sans modificateur, None en tête.
 std::vector<HotKey> allHotkeys();
 
 enum class TrainerAction : uint8_t {
@@ -42,6 +59,7 @@ struct TrainerCheat {
     std::string value;
     bool hex = false;
     std::string script;
+    Sign sign = Sign::Default; // lecture signée ou non des entiers (affichage après « ajouter »)
 };
 
 struct TrainerIcon {

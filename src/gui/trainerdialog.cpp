@@ -28,7 +28,7 @@
 using namespace cm;
 
 namespace {
-enum Col { ColInclude, ColName, ColAction, ColValue, ColKey };
+enum Col { ColInclude, ColName, ColAction, ColValue, ColMods, ColKey, ColCount };
 }
 
 QString TrainerDialog::stubDirectory()
@@ -119,13 +119,18 @@ TrainerDialog::TrainerDialog(const std::vector<CheatEntry>& entries, const QStri
     form->addRow(tr("Fichier de sortie :"), outRow);
     lay->addLayout(form);
 
-    table_ = new QTableWidget(0, 5);
-    table_->setHorizontalHeaderLabels({tr("Inclure"), tr("Nom du cheat"), tr("Action"), tr("Valeur"), tr("Raccourci")});
+    table_ = new QTableWidget(0, ColCount);
+    table_->setHorizontalHeaderLabels(
+        {tr("Inclure"), tr("Nom du cheat"), tr("Action"), tr("Valeur"), tr("Modificateurs"), tr("Raccourci")});
+    table_->horizontalHeaderItem(ColMods)->setToolTip(
+        tr("Touches à maintenir avec le raccourci. Une lettre ou un chiffre seul se déclenche dès qu'on le tape en "
+           "jeu : ajoutez-lui Ctrl, Alt ou Maj."));
     table_->horizontalHeader()->setSectionResizeMode(ColName, QHeaderView::Stretch);
     table_->verticalHeader()->hide();
     int nextKey = 1;
     for (size_t i = 0; i < entries_.size(); ++i) {
         const auto& e = entries_[i];
+        if (e.kind == CheatEntry::Group) continue; // les groupes ne font qu'organiser la table
         int r = table_->rowCount();
         table_->insertRow(r);
         auto* inc = new QTableWidgetItem;
@@ -147,6 +152,14 @@ TrainerDialog::TrainerDialog(const std::vector<CheatEntry>& entries, const QStri
         auto* val = new QTableWidgetItem(e.kind == CheatEntry::Script ? QString() : (e.display == "??" ? "" : e.display));
         if (e.kind == CheatEntry::Script) val->setFlags(Qt::NoItemFlags);
         table_->setItem(r, ColValue, val);
+        auto* mods = new QComboBox;
+        for (uint16_t m : {uint16_t(0), kHotkeyCtrl, kHotkeyAlt, kHotkeyShift, uint16_t(kHotkeyCtrl | kHotkeyAlt),
+                           uint16_t(kHotkeyCtrl | kHotkeyShift), uint16_t(kHotkeyAlt | kHotkeyShift), kHotkeyModMask}) {
+            QString label = QString::fromStdString(hotkeyModsName(m));
+            label.chop(1); // « + » final
+            mods->addItem(m ? label : QString::fromStdString(hotkeyName(HotKey::None)), m);
+        }
+        table_->setCellWidget(r, ColMods, mods);
         auto* key = new QComboBox;
         for (auto k : allHotkeys()) key->addItem(QString::fromStdString(hotkeyName(k)), static_cast<int>(k));
         if (nextKey <= 12) key->setCurrentIndex(nextKey++);
@@ -214,10 +227,12 @@ void TrainerDialog::generate()
         TrainerCheat c;
         c.name = table_->item(r, ColName)->text().toStdString();
         c.action = static_cast<TrainerAction>(static_cast<QComboBox*>(table_->cellWidget(r, ColAction))->currentData().toInt());
-        c.key = static_cast<HotKey>(static_cast<QComboBox*>(table_->cellWidget(r, ColKey))->currentData().toInt());
+        c.key = makeHotkey(static_cast<HotKey>(static_cast<QComboBox*>(table_->cellWidget(r, ColKey))->currentData().toInt()),
+                           static_cast<uint16_t>(static_cast<QComboBox*>(table_->cellWidget(r, ColMods))->currentData().toUInt()));
         c.address = e.address.toStdString();
         c.type = e.type;
         c.hex = e.hex;
+        c.sign = e.sign;
         c.value = table_->item(r, ColValue)->text().trimmed().toStdString();
         c.script = e.script.toStdString();
         if (c.action != TrainerAction::ToggleScript && !encodeValue(c.type, c.value, c.hex)) {

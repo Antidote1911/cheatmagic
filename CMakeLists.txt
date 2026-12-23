@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(CheatMagic VERSION 0.2.0 LANGUAGES C CXX)
+project(CheatMagic VERSION 0.3.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -21,9 +21,20 @@ else()
     set(CM_STUB_NAME trainer-stub-linux)
 endif()
 
+# ---------------------------------------------------------------- speedhack (bibliothèque chargée dans le jeu)
+if(UNIX AND NOT APPLE AND CMAKE_SIZEOF_VOID_P EQUAL 8)
+    add_library(cmspeed SHARED src/speedhack/speedhack.c)
+    set_target_properties(cmspeed PROPERTIES OUTPUT_NAME cmspeed PREFIX lib C_VISIBILITY_PRESET hidden
+                          LIBRARY_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR})
+    target_compile_options(cmspeed PRIVATE -O2 -Wall -Wextra)
+    target_link_libraries(cmspeed PRIVATE ${CMAKE_DL_LIBS})
+endif()
+
 # ---------------------------------------------------------------- cœur (sans Qt)
 add_library(cmcore STATIC
     src/core/i18n.cpp
+    src/core/assembler.cpp
+    src/core/symbols.cpp
     src/core/types.cpp
     src/core/process.cpp
     src/core/process_linux.cpp
@@ -33,6 +44,7 @@ add_library(cmcore STATIC
     src/core/snapbuf.cpp
     src/core/pointerscan.cpp
     src/core/script.cpp
+    src/core/speedhack.cpp
     src/core/trainer.cpp
     src/core/watcher.cpp
 )
@@ -46,7 +58,7 @@ else()
 endif()
 
 # ---------------------------------------------------------------- désassembleur (Capstone optionnel)
-add_library(cmdisasm STATIC src/core/disasm.cpp)
+add_library(cmdisasm STATIC src/core/disasm.cpp src/core/debugger.cpp)
 target_link_libraries(cmdisasm PUBLIC cmcore)
 find_package(capstone CONFIG QUIET)
 if(TARGET capstone::capstone)
@@ -160,6 +172,11 @@ if(CHEATMAGIC_BUILD_GUI)
         src/gui/trainerdialog.cpp src/gui/trainerdialog.h
         src/gui/scripteditor.cpp src/gui/scripteditor.h
         src/gui/watchdialog.cpp src/gui/watchdialog.h
+        src/gui/patchdialog.cpp src/gui/patchdialog.h
+        src/gui/disasmtools.cpp src/gui/disasmtools.h
+        src/gui/debuggerpanels.cpp src/gui/debuggerpanels.h
+        src/gui/icons.cpp src/gui/icons.h
+        src/gui/datatools.cpp src/gui/datatools.h
         src/gui/style.cpp src/gui/style.h
         resources/cheatmagic.qrc
     )
@@ -170,6 +187,9 @@ if(CHEATMAGIC_BUILD_GUI)
         target_compile_options(cheatmagic PRIVATE /utf-8)
     endif()
     add_dependencies(cheatmagic trainer-stub)
+    if(TARGET cmspeed)
+        add_dependencies(cheatmagic cmspeed)
+    endif()
     if(TARGET windows-stub)
         add_dependencies(cheatmagic windows-stub)
     endif()
@@ -180,6 +200,9 @@ if(CHEATMAGIC_BUILD_GUI)
         install(FILES resources/cheatmagic.desktop DESTINATION share/applications)
         install(FILES resources/icons/cheatmagic.svg DESTINATION share/icons/hicolor/scalable/apps)
         install(FILES LICENSE DESTINATION share/licenses/cheatmagic)
+        if(TARGET cmspeed)
+            install(TARGETS cmspeed LIBRARY DESTINATION lib/cheatmagic)
+        endif()
     else()
         install(DIRECTORY ${CMAKE_BINARY_DIR}/stubs/ DESTINATION bin/stubs USE_SOURCE_PERMISSIONS)
     endif()

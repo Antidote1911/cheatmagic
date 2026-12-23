@@ -190,6 +190,10 @@ public:
         accent_ = cfg.accent & 0xFFFFFF;
         if (((accent_ >> 16) & 0xFF) + ((accent_ >> 8) & 0xFF) + (accent_ & 0xFF) < 150) accent_ = 0x35E0FF; // trop sombre
         rows_ = std::clamp(static_cast<int>(cfg.cheats.size()), 3, kMaxRows);
+        // Case « touche » : élargie pour les raccourcis avec modificateurs (Ctrl+Maj+F1).
+        keyW_ = 92;
+        for (auto& c : cfg.cheats)
+            if (c.key != HotKey::None) keyW_ = std::clamp(textWidth(cm::hotkeyName(c.key)) + 12, keyW_, 200);
         // En-tête : logo personnalisé s'il y en a un, sinon titre en grand.
         hasBanner_ = cfg.bannerW > 0 && cfg.bannerH > 0 && cfg.bannerW <= kW &&
                      cfg.banner.size() == static_cast<size_t>(cfg.bannerW) * cfg.bannerH * 4;
@@ -251,7 +255,7 @@ private:
     AudioOut audio_;
     uint32_t accent_ = 0x35E0FF;
     int rows_ = 3, listH_ = 0, msgY_ = 0, scrollY_ = 0, barY_ = 0;
-    int sepY_ = 82, listTop_ = 124;
+    int sepY_ = 82, listTop_ = 124, keyW_ = 92;
     bool hasBanner_ = false;
     int first_ = 0;       // première ligne visible
     int mouseX_ = -1, mouseY_ = -1;
@@ -341,7 +345,7 @@ private:
             case WinEvent::Key:
 #ifndef _WIN32
                 // Sans accès à /dev/input, les raccourcis fonctionnent quand la fenêtre a le focus.
-                if (!eng_.globalHotkeys()) eng_.windowKey(hotkeyFromEvdev(e.value));
+                if (!eng_.globalHotkeys()) eng_.windowKey(cm::makeHotkey(hotkeyFromEvdev(e.value), static_cast<uint16_t>(e.mods)));
 #endif
                 break;
             }
@@ -468,10 +472,11 @@ private:
             if (act) cv_.fill(14, y + 3, 3, kRowH - 6, green);
             // Touche.
             std::string key = c.key == HotKey::None ? "—" : cm::hotkeyName(c.key);
-            cv_.box(24, y + 3, 92, kRowH - 6, accent_, 0.10f, c.key == HotKey::None ? 0.25f : 0.75f);
-            cv_.textCentered(24 + 46, y + 5, key, c.key == HotKey::None ? dim : mix(accent_, white, 0.45f));
+            cv_.box(24, y + 3, keyW_, kRowH - 6, accent_, 0.10f, c.key == HotKey::None ? 0.25f : 0.75f);
+            cv_.textCentered(24 + keyW_ / 2, y + 5, key, c.key == HotKey::None ? dim : mix(accent_, white, 0.45f));
             // Nom.
-            cv_.text(128, y + 5, elide(c.name, kW - 128 - 96), act ? white : mix(white, dim, 0.35f));
+            const int nameX = 24 + keyW_ + 12;
+            cv_.text(nameX, y + 5, elide(c.name, kW - nameX - 96), act ? white : mix(white, dim, 0.35f));
             // État.
             const int px = kW - 84, pw = 62;
             if (eng_.isToggle(static_cast<size_t>(i))) {

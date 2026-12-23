@@ -91,6 +91,8 @@ h2('process','Ouvrir un processus','Opening a process')
 ul([(f"{ui('Processus › Ouvrir un processus…')} ou {k('Ctrl')}+{k('P')} : liste filtrable par nom, PID ou chemin.", f"{ui('Processus › Ouvrir un processus…','Process › Open a process')} or {k('Ctrl')}+{k('P')}: a list you can filter by name, PID or path."),
     (f"{ui('Processus › Lancer un exécutable…')} : démarre le jeu depuis CheatMagic. Un <code>.exe</code> est lancé avec Wine sous Linux.", f"{ui('Processus › Lancer un exécutable…','Launch an executable')}: starts the game from CheatMagic. On Linux a <code>.exe</code> is started through Wine."),
     (f"{ui('Processus › Mettre en pause')} ou {k('Ctrl')}+{k('Shift')}+{k('P')} : fige le jeu (utile pour scanner une valeur qui bouge vite). Le même raccourci le relance.", f"{ui('Processus › Mettre en pause','Pause')} or {k('Ctrl')}+{k('Shift')}+{k('P')}: freezes the game (handy when a value changes fast). The same shortcut resumes it."),
+    (f"{ui('Processus › Lancer sous le débogueur…')} : démarre le jeu déjà sous le débogueur intégré, arrêté sur son point d'entrée, avant la première instruction de son code. Pratique pour poser des points d'arrêt sur le chargement ou les valeurs de départ ; {k('F9')} le lance.", f"{ui('Processus › Lancer sous le débogueur…')}: starts the game already under the built-in debugger, stopped at its entry point, before the first instruction of its code. Handy to set breakpoints on loading or starting values; {k('F9')} runs it."),
+    (f"{ui('Processus › Attacher le débogueur')} ({k('Ctrl')}+{k('D')}), le bouton {ui('Débogueur')} de la barre d'outils, le bouton {ui('Attacher le débogueur')} du visualiseur mémoire, ou la case {ui('Attacher le débogueur')} de la fenêtre d'ouverture : attache le débogueur intégré au jeu ouvert (il continue de tourner) et affiche ses panneaux.", f"{ui('Processus › Attacher le débogueur')} ({k('Ctrl')}+{k('D')}), the toolbar {ui('Débogueur')} button, the memory viewer's {ui('Attacher le débogueur')} button, or the {ui('Attacher le débogueur')} box of the open dialog: attaches the built-in debugger to the open game (it keeps running) and shows its panels."),
     (f"{ui('Processus › Détacher')} : lâche le jeu sans le fermer.", f"{ui('Processus › Détacher','Detach')}: lets go of the game without closing it.")])
 p("Les jeux Windows lancés par Wine ou Proton sont reconnus : CheatMagic affiche le nom du <code>.exe</code> et son architecture (32 ou 64 bits). La barre du haut rappelle le processus attaché, son PID et s'il est en pause.",
   "Windows games running under Wine or Proton are recognised: CheatMagic shows the <code>.exe</code> name and its architecture (32 or 64-bit). The top bar shows the attached process, its PID and whether it is paused.")
@@ -125,6 +127,16 @@ table([("Type","Type"),("Taille","Size"),("Valeurs acceptées","Accepted values"
  [ui("Tableau d'octets","Array of bytes"),("variable","variable"),("octets hexa, jokers","hex bytes, wildcards"),("Retrouver une instruction ou une structure (signature AOB)","Locating an instruction or a structure (AOB signature)"),c("48 8B ?? 05 4?")]])
 note('info',f"Les entiers acceptent une valeur signée ou non signée. Une valeur hors limites est <strong>refusée</strong> : taper 300 en Octet affiche une erreur au lieu de chercher autre chose. Cochez {ui('Hexa')} pour saisir en hexadécimal (<code>FF</code> au lieu de <code>255</code>).",
      f"Integers accept a signed or an unsigned value. An out-of-range value is <strong>rejected</strong>: entering 300 as a Byte reports an error instead of searching for something else. Tick {ui('Hexa','Hex')} to type hexadecimal (<code>FF</code> instead of <code>255</code>).")
+h3('sign','Entiers signés ou non signés','Signed or unsigned integers')
+p(f"Les mêmes octets se lisent de deux façons : <code>FF FF FF FF</code> vaut -1 en signé et 4294967295 en non signé. La case {ui('Signé')} choisit la lecture. Elle est cochée par défaut, sauf pour {ui('Octet')} (0 à 255), et revient à ce réglage quand vous changez de type.",
+  f"The same bytes read two ways: <code>FF FF FF FF</code> is -1 signed and 4294967295 unsigned. The {ui('Signé','Signed')} box picks the reading. It is ticked by default, except for {ui('Octet','Byte')} (0 to 255), and returns to that setting when you change type.")
+table([("Ce que la case change","What the box changes"),("Détail","Detail")],[
+ [("L'affichage","Display"),("Colonnes « Valeur » et « Précédente » des résultats ; les lignes ajoutées à la table gardent ce choix.","The “Value” and “Previous” result columns; rows added to the table keep that choice.")],
+ [("Les comparaisons","Comparisons"),("Plus grande / plus petite que, entre, a augmenté, a diminué. En non signé, une valeur au-delà de 2147483647 (4 octets) reste grande au lieu de devenir négative.","Greater / less than, between, increased, decreased. Unsigned, a value above 2147483647 (4 bytes) stays large instead of turning negative.")],
+ [("Les bornes acceptées","Accepted bounds"),("Pour ces comparaisons, la borne doit exister dans le type tel qu'il est lu : « plus grande que 3000000000 » en 4 octets demande de décocher la case.","For those comparisons the bound must exist in the type as read: “greater than 3000000000” on 4 bytes requires unticking the box.")],
+ [("Rien pour la valeur exacte","Nothing for exact value"),("Une recherche exacte compare les octets : 255 et -1 trouvent le même octet, quel que soit le réglage.","An exact search compares bytes: 255 and -1 find the same byte, whatever the setting.")]])
+p("Dans la table, le réglage se change par clic droit › « Signé ». La colonne Type le précise quand il diffère de l'habitude (« 4 octets, non signé »).",
+  "In the table, change it with right-click › “Signed”. The Type column says so when it differs from the usual reading (“4 bytes, unsigned”).")
 h3('text','Texte','Text')
 p(f"La case {ui('Sensible à la casse')} décide si « hero » retrouve aussi « HERO ». Pour modifier un texte dans la table, la nouvelle valeur ne doit pas dépasser la longueur prévue à l'origine, sinon vous écrasez ce qui suit en mémoire.",
   f"The {ui('Sensible à la casse','Case sensitive')} box decides whether “hero” also finds “HERO”. When editing a string from the table, the new value must not be longer than the original, otherwise you overwrite whatever follows in memory.")
@@ -150,6 +162,8 @@ table([("Type de scan","Scan type"),("Quand","When"),("Garde les adresses dont l
  [ui("A diminué de…","Decreased by"),("suivants","next"),("a baissé exactement de la valeur saisie","went down by exactly the entered amount"),("Un tir consomme 3 balles → <code>3</code>","A shot uses 3 bullets → <code>3</code>")],
  [ui("A changé","Changed"),("suivants","next"),("est différente du scan précédent","differs from the previous scan"),("La valeur a bougé, sens inconnu","The value moved, direction unknown")],
  [ui("N'a pas changé","Unchanged"),("suivants","next"),("est identique au scan précédent","is the same as at the previous scan"),("Vous n'avez rien fait : élimine le bruit","You did nothing: removes noise")]])
+p(f"La case {ui('Pas')} inverse la recherche : elle garde tout ce qui <em>ne</em> correspond <em>pas</em>. {ui('Valeur exacte')} 100 + {ui('Pas')} = toute valeur sauf 100 ; {ui('Entre … et …')} + {ui('Pas')} = hors de l'intervalle ; {ui('A changé')} + {ui('Pas')} = n'a pas changé.",
+  f"The {ui('Pas')} box inverts the search: it keeps everything that does <em>not</em> match. {ui('Valeur exacte')} 100 + {ui('Pas')} = any value but 100; {ui('Entre … et …')} + {ui('Pas')} = outside the range; {ui('A changé')} + {ui('Pas')} = unchanged.")
 h3('unknown','Chercher une valeur que l\'on ne voit pas','Finding a value you cannot see')
 p("Quand le jeu ne montre aucun chiffre (barre de vie, endurance, position), on procède par élimination :",
   "When the game shows no number (health bar, stamina, position), proceed by elimination:")
@@ -186,6 +200,14 @@ table([("Option","Option"),("Effet","Effect"),("Conseil","Advice")],[
  [ui("Scan rapide, alignement","Fast scan, alignment"),("Ne teste que les adresses multiples de l'alignement. « auto » = la taille du type (4 pour 4 octets).","Tests only addresses that are multiples of the alignment. “auto” = the type size (4 for 4 bytes)."),("À garder : les compilateurs alignent les valeurs. Décochez (ou mettez 1) si une valeur reste introuvable, par exemple dans une structure compactée.","Keep it: compilers align values. Untick (or set 1) if a value cannot be found, e.g. in a packed structure.")],
  [ui("Mettre le jeu en pause pendant le scan","Pause the game while scanning"),("Fige le jeu le temps du scan, puis le relance. Si vous l'aviez mis en pause vous-même, il reste en pause.","Freezes the game for the duration of the scan, then resumes it. If you paused it yourself, it stays paused."),("Pour les valeurs qui changent sans arrêt (minuterie, position).","For values that never stop changing (timer, position).")]])
 
+h2('speedhack','Speedhack','Speedhack')
+p(f"Le cadre {ui('Speedhack')} accélère ou ralentit le jeu : cochez {ui('Activer')} et choisissez la vitesse (×0,5 pour ralentir un passage difficile, ×2 ou ×5 pour accélérer une attente). Les boutons ×0,5 à ×5 l'activent directement ; décocher rend la vitesse normale.",
+  f"The {ui('Speedhack')} box speeds the game up or slows it down: tick {ui('Activer')} and pick the speed (×0.5 to slow down a hard part, ×2 or ×5 to fast-forward a wait). The ×0.5 to ×5 buttons enable it directly; unticking restores normal speed.")
+p("Le jeu mesure le temps qui passe en lisant l'horloge du système. Au premier usage, CheatMagic charge dans le jeu sa petite bibliothèque <code>libcmspeed.so</code>, qui détourne <code>clock_gettime</code> et <code>gettimeofday</code> : le temps rendu au jeu s'écoule plus vite ou plus lentement, sans jamais reculer ni sauter quand la vitesse change.",
+  "The game measures elapsed time by reading the system clock. On first use, CheatMagic loads its small <code>libcmspeed.so</code> library into the game, which hooks <code>clock_gettime</code> and <code>gettimeofday</code>: the time handed to the game flows faster or slower, never going back or jumping when the speed changes.")
+note('info',"Jeux Linux 64 bits natifs uniquement pour l'instant (pas les jeux 32 bits ni ceux lancés par Wine/Proton, ni Windows). Les jeux qui calent leur vitesse sur la synchronisation verticale de l'écran plutôt que sur l'horloge n'en sont pas affectés. Le débogueur intégré doit être détaché le temps du premier chargement.",
+     "Native 64-bit Linux games only for now (not 32-bit games, nor Wine/Proton, nor Windows). Games that pace themselves on the screen's vertical sync instead of the clock are not affected. The built-in debugger must be detached during the first load.")
+
 h2('table','La table de triche','The cheat table')
 p("La table du bas garde les adresses qui vous intéressent. Chaque ligne a une description, une adresse (ou une expression), un type et la valeur lue en direct.",
   "The bottom table keeps the addresses you care about. Each row has a description, an address (or an expression), a type and the value read live.")
@@ -195,9 +217,23 @@ table([("Action","Action"),("Comment","How")],[
  [("Modifier la valeur","Change the value"),("Double-clic sur la valeur, ou clic droit › « Modifier la valeur… ». Fonctionne sur plusieurs lignes sélectionnées.","Double-click the value, or right-click › “Change value…”. Works on several selected rows.")],
  [("Geler","Freeze"),(f"Cochez {ui('Actif')} (ou {k('Espace')}) : CheatMagic réécrit la valeur en continu.",f"Tick {ui('Actif','Active')} (or {k('Space')}): CheatMagic keeps rewriting the value.")],
  [("Supprimer","Delete"),(k('Suppr'),k('Del'))],
- [("Réordonner","Reorder"),("Clic droit › Monter / Descendre.","Right-click › Monter / Descendre (Move up / down).")],
+ [("Réordonner","Reorder"),("Clic droit › Monter / Descendre. La ligne se déplace parmi ses voisines de même niveau, avec son contenu.","Right-click › Monter / Descendre (Move up / down). The row moves among its siblings, along with its content.")],
+ [("Signé / non signé","Signed / unsigned"),("Clic droit › « Signé » (entiers). Voir <a href=\"#sign\">Entiers signés ou non signés</a>.","Right-click › “Signed” (integers). See <a href=\"#sign\">Signed or unsigned integers</a>.")],
  [("Afficher en hexadécimal","Show as hex"),("Clic droit › « Afficher en hexadécimal ».","Right-click › “Show as hexadecimal”.")],
  [("Changer le type ou l'adresse","Change type or address"),("Clic droit › Type, ou « Modifier l'adresse ».","Right-click › Type, or “Edit address”.")]])
+h3('groups','Groupes','Groups')
+p("Un groupe est une ligne d'en-tête qui range d'autres lignes sous elle, y compris d'autres groupes. Il sert à organiser une grande table et à tout activer d'un coup.",
+  "A group is a header row that files other rows under it, other groups included. It keeps a large table tidy and lets you enable everything at once.")
+table([("Action","Action"),("Comment","How")],[
+ [("Créer un groupe","Create a group"),(f"Sélectionnez des lignes puis {ui('Nouveau groupe…')}, ou clic droit › « Grouper la sélection… ». Sans sélection, le groupe est créé vide en fin de table.",f"Select rows then {ui('Nouveau groupe…','New group…')}, or right-click › “Group selection…”. With no selection, the group is created empty at the end of the table.")],
+ [("Déplacer des lignes","Move rows"),("Clic droit › « Déplacer vers » puis le groupe de destination, ou « (hors de tout groupe) ».","Right-click › “Move to”, then the destination group, or “(out of any group)”.")],
+ [("Replier / déplier","Collapse / expand"),("Double-clic sur le groupe, ou clic droit › Replier / Déplier. Les lignes masquées restent gelées.","Double-click the group, or right-click › Collapse / Expand. Hidden rows stay frozen.")],
+ [("Tout activer","Enable everything"),(f"La case {ui('Actif')} du groupe gèle toutes ses valeurs et active tous ses scripts. Elle est à moitié cochée si une partie seulement est active.",f"The group's {ui('Actif','Active')} box freezes all its values and enables all its scripts. It is half-ticked when only part of it is active.")],
+ [("Renommer","Rename"),("Clic droit › Renommer, ou "+k('F2')+".","Right-click › Rename, or "+k('F2')+".")],
+ [("Dissocier","Ungroup"),("Clic droit › « Dissocier le groupe » : l'en-tête disparaît, le contenu remonte d'un niveau.","Right-click › “Ungroup”: the header goes away, the content moves up one level.")],
+ [("Supprimer","Delete"),("Supprimer un groupe supprime aussi son contenu (une confirmation est demandée).","Deleting a group deletes its content too (you are asked to confirm).")]])
+p("Les groupes des tables Cheat Engine (<code>.ct</code>) sont repris tels quels à l'import. Un trainer ne contient pas de groupes : seules les valeurs et les scripts y sont proposés.",
+  "Groups from Cheat Engine tables (<code>.ct</code>) are kept as they are on import. A trainer has no groups: only values and scripts are offered there.")
 h3('freeze','Modes de gel','Freeze modes')
 table([("Mode","Mode"),("Comportement","Behaviour"),("Exemple","Example")],[
  [ui("Gel normal","Normal freeze"),("La valeur est maintenue telle quelle.","The value is held as is."),("Vie bloquée à 100.","Health locked at 100.")],
@@ -251,7 +287,7 @@ p(f"Clic droit sur une ligne de la table › {ui('Qu' + chr(39) + 'est-ce qui é
 ul([("Jouez pour provoquer l'écriture (prenez un coup). Chaque instruction qui touche l'adresse apparaît avec son nombre de passages.","Play to trigger the write (take a hit). Each instruction touching the address shows up with its hit count."),
     ("Sélectionnez une ligne pour voir les registres au dernier passage : utile pour repérer le registre qui pointe sur la structure du joueur.","Select a row to see the registers at the last hit: useful to spot the register pointing to the player structure."),
     (f"{ui('Voir dans le désassembleur')} ouvre le code autour de l'instruction.", f"{ui('Voir dans le désassembleur','Show in disassembler')} opens the code around the instruction."),
-    (f"{ui('Créer un script NOP')} ajoute à la table un script qui neutralise l'instruction : la vie ne baisse plus.", f"{ui('Créer un script NOP','Create NOP script')} adds a script to the table that disables the instruction: health no longer drops."),
+    (f"{ui('Créer un script…')} ouvre la modification de l'instruction : {ui('NOP')} la neutralise (la vie ne baisse plus), ou tapez un autre code ; {ui('Créer un script')} l'ajoute à la table.", f"{ui('Créer un script…')} opens the instruction editor: {ui('NOP')} disables it (health no longer drops), or type other code; {ui('Créer un script')} adds it to the table."),
     (f"{ui('Arrêter')} retire le point d'arrêt. Le jeu continue normalement.", f"{ui('Arrêter','Stop')} removes the breakpoint. The game carries on normally.")])
 note('warn',"Neutraliser une instruction touche tout ce qui passe par elle. Si le même code gère la vie des ennemis, ils deviennent invincibles aussi : c'est le signe qu'il faut plutôt geler la valeur par pointeur.",
      "Disabling an instruction affects everything that goes through it. If the same code handles enemy health, they become invincible too: a sign you should freeze the value through a pointer instead.")
@@ -269,21 +305,91 @@ ul([("Chaque ligne montre 16 octets, en hexadécimal à gauche et en texte à dr
     ("Clic droit : ajouter l'adresse à la table, lancer « Qu'est-ce qui écrit / accède », copier l'adresse ou 16 octets.","Right-click: add the address to the table, start “What writes / accesses”, copy the address or 16 bytes."),
     ("Depuis la table : clic droit › « Parcourir cette zone mémoire » ouvre le visualiseur sur l'adresse. Les valeurs voisines d'une valeur connue (vie max, mana, munitions) sont souvent juste à côté.","From the table: right-click › “Browse this memory region” opens the viewer at the address. Values related to a known one (max health, mana, ammo) are often right next to it.")])
 h3('disasm','Désassembleur','Disassembler')
-p("Le désassembleur (x86 et x64, via Capstone) montre le code du jeu. Le menu contextuel propose :","The disassembler (x86 and x64, through Capstone) shows the game's code. The context menu offers:")
+p("Le désassembleur (x86 et x64, via Capstone) montre le code du jeu. Il l'annote pour le rendre lisible :","The disassembler (x86 and x64, through Capstone) shows the game's code. It annotates it to make it readable:")
+ul([("<strong>Noms de fonctions</strong> : quand le jeu les contient (symboles ELF, exports PE), l'adresse s'affiche <code>Game::update+39B</code> au lieu de <code>jeu+13EE81</code>, avec un trait au début de chaque fonction. Les noms Rust et C++ sont décodés ; le nom complet est dans la barre d'état.",
+     "<strong>Function names</strong>: when the game contains them (ELF symbols, PE exports), the address reads <code>Game::update+39B</code> instead of <code>game+13EE81</code>, with a line at the start of each function. Rust and C++ names are decoded; the full name is in the status bar."),
+    ("<strong>Commentaires calculés</strong> : destination des <code>call</code> (<code>→ puts@plt</code>, fonctions importées comprises), adresse et valeur des opérandes <code>[rip ± X]</code> (nombre, flottant, chaîne de caractères).",
+     "<strong>Computed comments</strong>: target of each <code>call</code> (<code>→ puts@plt</code>, imported functions included), address and value of <code>[rip ± X]</code> operands (number, float, string)."),
+    ("<strong>Flèches de saut</strong> dans la marge de gauche. Quand un saut est sélectionné, sa flèche ressort et sa destination est surlignée.",
+     "<strong>Jump arrows</strong> in the left margin. When a jump is selected, its arrow stands out and its target is highlighted."),
+    (f"<strong>Clic sur un registre</strong> : toutes ses occurrences sont surlignées, toutes tailles confondues (<code>rax</code>, <code>eax</code>, <code>al</code>…). {k('Échap')} pour effacer.",
+     f"<strong>Click on a register</strong>: every occurrence is highlighted, whatever its size (<code>rax</code>, <code>eax</code>, <code>al</code>…). {k('Esc')} to clear."),
+    ("<strong>Vos commentaires et marque-pages</strong>, enregistrés dans le fichier <code>.cmt</code> avec la table. Un commentaire remplace le commentaire calculé ; un marque-page est signalé par un trait violet.",
+     "<strong>Your comments and bookmarks</strong>, saved in the <code>.cmt</code> file with the table. A comment replaces the computed one; a bookmark shows as a purple mark."),
+    (f"<strong>Code modifié</strong> : les instructions changées à la main ({ui('Modifier l\'instruction…')}, NOP) sont surlignées en rouge, celles qu'un script actif de la table a modifiées en orange, avec le nom du script en commentaire. Depuis la table, clic droit sur un script › {ui('Afficher dans le désassembleur','Show in disassembler')} ramène à l'endroit modifié (le script peut être actif ou non).",
+     f"<strong>Modified code</strong>: instructions changed by hand ({ui('Modifier l\'instruction…')}, NOPs) are highlighted in red, those changed by an active script from the table in orange, with the script's name as a comment. From the table, right-click a script › {ui('Afficher dans le désassembleur','Show in disassembler')} takes you back to the modified spot (whether the script is active or not).")])
+p("Le menu contextuel propose :","The context menu offers:")
 table([("Commande","Command"),("Effet","Effect")],[
  [ui("Suivre le saut / l'appel","Follow jump / call"),("Va à la destination d'un <code>jmp</code> ou d'un <code>call</code>. Retour arrière pour revenir.","Goes to the target of a <code>jmp</code> or <code>call</code>. Backspace to return.")],
+ [ui("Modifier l'instruction…")+" ("+k("F2")+")",("Remplace l'instruction par du code tapé en assembleur ou en octets (voir ci-dessous).","Replaces the instruction with code typed as assembly or as bytes (see below).")],
  [ui("Remplacer par des NOP","Replace with NOPs"),("Neutralise l'instruction tout de suite (non enregistré dans la table).","Disables the instruction right away (not saved in the table).")],
- [ui("Restaurer le code d'origine","Restore original code"),("Annule vos NOP.","Undoes your NOPs.")],
- [ui("Créer une signature AOB / un script NOP…","Create AOB signature / NOP script"),("Calcule une signature unique et propose d'en faire un script.","Computes a unique signature and offers to turn it into a script.")],
- [ui("Compter les exécutions de cette instruction","Count executions of this instruction"),("Montre combien de fois le code passe ici, et les registres.","Shows how often the code runs through here, with registers.")],
+ [ui("Restaurer le code d'origine","Restore original code"),("Annule vos NOP et vos modifications.","Undoes your NOPs and edits.")],
+ [ui("Créer une signature AOB / un script…"),("Calcule une signature unique, à copier ou à transformer en script (NOP ou nouveau code).","Computes a unique signature, to copy or to turn into a script (NOP or new code).")],
+ [ui("Créer un script d'injection de code…"),("Prépare un script qui détourne le code vers une zone mémoire réservée, où ajouter vos propres instructions (voir <a href=\"#inject\">Injection de code</a>).","Prepares a script that diverts the code to a reserved memory area, where you add your own instructions (see <a href=\"#inject\">Code injection</a>).")],
+ [ui("Compter les exécutions de cette instruction","Count executions of this instruction"),("Montre combien de fois le code passe ici, et les registres. L'adresse visée par l'instruction s'affiche ensuite en commentaire.","Shows how often the code runs through here, with registers. The address the instruction targets then shows as a comment.")],
+ [ui("Quelles adresses cette instruction accède-t-elle ?"),("Liste les adresses lues ou écrites par l'instruction, avec leur valeur. Une seule adresse : le code ne sert qu'à cette valeur. Plusieurs : code partagé (joueur et ennemis), à modifier avec prudence.","Lists the addresses the instruction reads or writes, with their value. A single address: the code only serves that value. Several: shared code (player and enemies), to patch with care.")],
+ [ui("Références à cette adresse…")+" ("+k("X")+")",("Cherche dans le module les sauts, appels et accès <code>[rip ± X]</code> qui visent l'adresse : qui appelle cette fonction ?","Searches the module for jumps, calls and <code>[rip ± X]</code> accesses that target the address: who calls this function?")],
+ [ui("Rechercher une instruction…")+" ("+k("Ctrl")+"+"+k("F")+")",("Cherche un texte dans le code du module, sans tenir compte des espaces ni de la casse : <code>+0x190</code> trouve tout ce qui touche ce champ.","Searches the module's code for text, ignoring spaces and case: <code>+0x190</code> finds everything touching that field.")],
+ [ui("Commentaire…")+" ("+k(";")+") · "+ui("Ajouter un marque-page…")+" ("+k("Ctrl")+"+"+k("B")+")",("Annoter le code ; les marque-pages se retrouvent dans le sous-menu "+ui("Marque-pages")+".","Annotate the code; bookmarks are listed in the "+ui("Marque-pages")+" submenu.")],
  [ui("Afficher dans l'éditeur hexa","Show in hex editor"),("Place la vue hexa sur les octets de l'instruction.","Moves the hex view to the instruction's bytes.")],
  [ui("Copier l'instruction","Copy instruction"),"—"]])
+
+p(f"{ui('Modifier l\'instruction…')} ouvre une boîte avec deux champs liés : {ui('Instruction :')} (syntaxe Intel, comme à l'écran) et {ui('Octets :')} (hexadécimal). Taper dans l'un met l'autre à jour, et l'aperçu montre le code tel que le désassembleur le relira. Un code plus court que l'original est complété par des NOP ; plus long, il écrase les instructions suivantes, et la boîte le signale. Plusieurs instructions se séparent par <code>;</code>. Les sauts et appels prennent une adresse absolue, comme à l'écran.",
+  f"{ui('Modifier l\'instruction…')} opens a box with two linked fields: {ui('Instruction :')} (Intel syntax, as shown on screen) and {ui('Octets :')} (hexadecimal). Typing in one updates the other, and the preview shows the code as the disassembler will read it back. Code shorter than the original is padded with NOPs; longer code overwrites the following instructions, and the box warns about it. Separate several instructions with <code>;</code>. Jumps and calls take an absolute address, as on screen.")
+p(f"{ui('Appliquer')} écrit le code tout de suite ; {ui('Créer un script')} ajoute plutôt à la table un script avec signature AOB, que l'on coche et décoche à volonté. L'assembleur intégré couvre les instructions courantes (<code>mov</code>, <code>add</code>/<code>sub</code>/<code>cmp</code>…, <code>inc</code>/<code>dec</code>, <code>lea</code>, <code>test</code>, sauts, décalages, <code>movzx</code>, <code>cmovcc</code>/<code>setcc</code>, <code>push</code>/<code>pop</code>, flottants SSE comme <code>movss</code> ou <code>subss</code>) ; pour le reste, saisissez les octets.",
+  f"{ui('Appliquer')} writes the code right away; {ui('Créer un script')} instead adds a script with an AOB signature to the table, to tick and untick at will. The built-in assembler covers common instructions (<code>mov</code>, <code>add</code>/<code>sub</code>/<code>cmp</code>…, <code>inc</code>/<code>dec</code>, <code>lea</code>, <code>test</code>, jumps, shifts, <code>movzx</code>, <code>cmovcc</code>/<code>setcc</code>, <code>push</code>/<code>pop</code>, SSE floats such as <code>movss</code> or <code>subss</code>); for anything else, type the bytes.")
+code('''
+chenille-neon+13EE78  41 8B 85 90 01 00 00  mov eax, dword ptr [r13 + 0x190]   ; vies / lives
+chenille-neon+13EE7F  31 C9                 xor ecx, ecx
+chenille-neon+13EE81  83 E8 01              sub eax, 1      ->  sub eax, 0  (83 E8 00)
+chenille-neon+13EE84  0F 42 C1              cmovb eax, ecx
+chenille-neon+13EE87  41 89 85 90 01 00 00  mov dword ptr [r13 + 0x190], eax''',("Exemple : vies infinies en changeant un seul octet. Remplacer le sub par des NOP déclencherait le game over : le saut qui suit lit les indicateurs du sub.","Example: infinite lives by changing a single byte. NOPing the sub would trigger game over: the following jump reads the sub's flags."))
+
+h3('dissect','Dissection de structures','Structure dissect')
+p(f"{ui('Outils › Dissection de structures…')} ({k('Ctrl')}+{k('Maj')}+{k('D')}), ou {ui('Disséquer comme une structure')} dans le menu de la vue hexa, lit la mémoire autour d'une adresse comme une suite de champs dont le type est deviné : pointeurs, entiers, flottants, doubles, textes. Un pointeur se déplie sur la structure qu'il désigne, autant de niveaux que l'on veut. Les valeurs se mettent à jour en direct, en rouge quand elles changent.",
+  f"{ui('Outils › Dissection de structures…')} ({k('Ctrl')}+{k('Maj')}+{k('D')}), or {ui('Disséquer comme une structure')} in the hex view menu, reads the memory around an address as a list of fields whose type is guessed: pointers, integers, floats, doubles, strings. A pointer expands into the structure it points to, as many levels as you like. Values update live, in red when they change.")
+ul([("Partez de l'adresse d'une valeur trouvée moins quelques dizaines d'octets, ou d'un pointeur statique (<code>[testgame+4060]</code>) : les champs voisins (mana, or, position…) apparaissent d'un coup.",
+     "Start from the address of a found value minus a few dozen bytes, or from a static pointer (<code>[testgame+4060]</code>): neighbouring fields (mana, gold, position…) show up at once."),
+    (f"Clic droit sur un champ : {ui('Ajouter à la table')} avec son chemin complet (<code>[[testgame+4060]+28]+10</code>), changer son {ui('Type')}, l'afficher en mémoire. Double-clic sur la valeur pour la modifier.",
+     f"Right-click a field: {ui('Ajouter à la table')} with its full path (<code>[[testgame+4060]+28]+10</code>), change its {ui('Type')}, show it in memory. Double-click the value to edit it.")])
+p(f"{ui('Outils › Régions mémoire…')} liste toutes les régions du jeu : adresses, taille, protection (<code>rwx</code>), type (image, privée, partagée) et fichier. Double-clic : ouvrir dans le désassembleur (code) ou la vue hexa (données).",
+  f"{ui('Outils › Régions mémoire…')} lists all of the game's regions: addresses, size, protection (<code>rwx</code>), type (image, private, shared) and file. Double-click: open in the disassembler (code) or the hex view (data).")
+
+h3('debugger','Débogueur intégré','Built-in debugger')
+p("Le visualiseur mémoire contient un débogueur : points d'arrêt, pas à pas, registres et pile, comme dans Cheat Engine. Il s'attache au jeu sans l'arrêter, et le jeu ne s'arrête que sur un point d'arrêt ou une pause. Le plus simple : sélectionner une instruction et appuyer sur "+k("F5")+" ; le débogueur s'attache tout seul et une pastille rouge marque le point d'arrêt.",
+  "The memory viewer includes a debugger: breakpoints, stepping, registers and stack, as in Cheat Engine. It attaches to the game without stopping it, and the game only stops on a breakpoint or a pause. The easy way: select an instruction and press "+k("F5")+"; the debugger attaches by itself and a red dot marks the breakpoint.")
+table([("Commande","Command"),("Touche","Key"),("Effet","Effect")],[
+ [ui("Point d'arrêt"),k("F5"),("Pose ou retire un point d'arrêt sur l'instruction sélectionnée (clic dans la colonne des pastilles aussi).","Sets or removes a breakpoint on the selected instruction (a click in the dot column works too).")],
+ [ui("Continuer"),k("F9"),("Reprend jusqu'au prochain point d'arrêt.","Resumes until the next breakpoint.")],
+ [ui("Pause"),k("F12"),("Arrête tous les threads du jeu.","Stops all the game's threads.")],
+ [ui("Pas à pas détaillé"),k("F7"),("Une instruction ; entre dans les <code>call</code>.","One instruction; enters <code>call</code>s.")],
+ [ui("Pas à pas principal"),k("F8"),("Une instruction ; un <code>call</code> s'exécute en entier.","One instruction; a <code>call</code> runs as a whole.")],
+ [ui("Pas à pas sortant"),k("Maj")+"+"+k("F8"),("Jusqu'au retour de la fonction en cours.","Until the current function returns.")],
+ [ui("Exécuter jusqu'au curseur"),k("F4"),("Jusqu'à l'instruction sélectionnée.","Until the selected instruction.")],
+ [ui("Placer rip ici"),"—",("L'instruction sélectionnée sera la prochaine exécutée : saute du code.","The selected instruction runs next: skips code.")],
+ [ui("Tracer…"),"—",("Exécute N instructions pas à pas et les liste avec leurs registres : idéal pour suivre d'où vient une valeur.","Single-steps N instructions and lists them with their registers: ideal to follow where a value comes from.")]])
+ul([("<strong>Instruction courante</strong> : triangle jaune dans la marge. La pastille d'un point d'arrêt conditionnel est cerclée de violet ; grise quand il est désactivé.",
+     "<strong>Current instruction</strong>: yellow triangle in the margin. A conditional breakpoint's dot has a purple ring; grey when disabled."),
+    ("<strong>Registres</strong> : modifiés depuis l'arrêt précédent en rouge, ce qu'ils pointent en clair (fonction, module, chaîne), indicateurs décodés (CF ZF SF…), registres xmm en flottants. Double-clic pour modifier une valeur. Le menu « Thread » montre où en est chaque thread.",
+     "<strong>Registers</strong>: changed since the previous stop in red, what they point to in plain text (function, module, string), decoded flags (CF ZF SF…), xmm registers as floats. Double-click to edit a value. The “Thread” menu shows where each thread is."),
+    ("<strong>Pile</strong> : valeurs à partir de <code>rsp</code> ; les adresses de retour sont reconnues (« retour vers main+1B0 »). Double-clic pour suivre une valeur.",
+     "<strong>Stack</strong>: values from <code>rsp</code>; return addresses are recognised (“return to main+1B0”). Double-click to follow a value."),
+    ("<strong>Points d'arrêt</strong> : liste avec nombre de passages ; décocher pour désactiver. Une <strong>condition</strong> limite l'arrêt : <code>rax == 5</code>, <code>rdi != 0 &amp;&amp; [rdi+10] &gt; #100</code>, <code>ecx &lt; 3 || edx == 0</code> (registres, <code>[x]</code> pour lire la mémoire, hexadécimal par défaut).",
+     "<strong>Breakpoints</strong>: list with hit counts; untick to disable. A <strong>condition</strong> narrows the stop: <code>rax == 5</code>, <code>rdi != 0 &amp;&amp; [rdi+10] &gt; #100</code>, <code>ecx &lt; 3 || edx == 0</code> (registers, <code>[x]</code> to read memory, hexadecimal by default)."),
+    (f"<strong>Sur les données</strong> : dans la vue hexa, {ui('Point d\'arrêt à l\'écriture (4 octets)')} ou {ui('Point d\'arrêt à l\'accès (4 octets)')} arrête le jeu juste après l'instruction qui touche la valeur.",
+     f"<strong>On data</strong>: in the hex view, {ui('Point d\'arrêt à l\'écriture (4 octets)')} or {ui('Point d\'arrêt à l\'accès (4 octets)')} stops the game right after the instruction touching the value.")])
+p(f"<strong>Modifier les registres à cet endroit</strong> (clic droit dans le désassembleur, ou {ui('Modifier les registres…')} dans la liste) : au lieu d'arrêter le jeu, le point d'arrêt change des registres puis le laisse continuer. Exemple sur le <code>mov [rdi+10], eax</code> qui écrit la vie : <code>eax = #9999</code> et la vie reste à 9999, sans patch du code. <code>rip = rip + 3</code> saute l'instruction. La condition du point d'arrêt s'applique aussi.",
+  f"<strong>Change registers at this location</strong> (right-click in the disassembler, or {ui('Modifier les registres…')} in the list): instead of stopping the game, the breakpoint changes registers then lets it run. Example on the <code>mov [rdi+10], eax</code> writing health: <code>eax = #9999</code> and health stays at 9999, without patching the code. <code>rip = rip + 3</code> skips the instruction. The breakpoint condition also applies.")
+note('info',"Les points d'arrêt ordinaires sont des <code>int3</code> écrits dans le code, sans limite de nombre : ils restent invisibles pour la vue hexa, le désassembleur et les signatures AOB, et les patchs ou scripts les conservent. Les points d'arrêt matériels (exécution, écriture, accès) n'écrivent rien mais sont limités à 4, partagés avec « Qu'est-ce qui écrit ». Tant que le débogueur est attaché, les surveillances et l'injection de code passent par lui.",
+     "Ordinary breakpoints are <code>int3</code> written into the code, with no limit: they stay invisible to the hex view, the disassembler and AOB signatures, and patches or scripts keep them. Hardware breakpoints (execute, write, access) write nothing but are limited to 4, shared with “What writes”. While the debugger is attached, watches and code injection go through it.")
+note('tip',f"Pour un débogueur complet à part, {ui('Processus › Déboguer avec un débogueur externe')} lance edb (Linux) ou x64dbg (Windows) sur le jeu ouvert ; la commande se règle dans {ui('Processus › Choisir le débogueur externe…')} (<code>%p</code> = PID). CheatMagic lit la mémoire sans s'attacher : les deux outils travaillent ensemble, mais n'attachez pas le débogueur intégré en même temps.",
+     f"For a full separate debugger, {ui('Processus › Déboguer avec un débogueur externe')} starts edb (Linux) or x64dbg (Windows) on the open game; set the command in {ui('Processus › Choisir le débogueur externe…')} (<code>%p</code> = PID). CheatMagic reads memory without attaching: both tools work together, but do not attach the built-in debugger at the same time.")
 
 h2('scripts','Signatures AOB et scripts','AOB signatures and scripts')
 p("Modifier du code avec une adresse fixe casse à la première mise à jour du jeu. Une <strong>signature AOB</strong> décrit l'instruction par ses octets, en remplaçant par <code>??</code> ce qui change d'une version à l'autre ; le script la recherche à chaque activation.",
   "Patching code at a fixed address breaks on the first game update. An <strong>AOB signature</strong> describes the instruction by its bytes, replacing what varies between versions with <code>??</code>; the script searches for it each time it is enabled.")
-p(f"Le plus simple : depuis « Qu'est-ce qui écrit » ou le désassembleur, {ui('Créer un script NOP')}. CheatMagic génère la signature et le script. Pour en écrire un à la main : {ui('Nouveau script…')} sous la table. Le bouton {ui('Vérifier')} teste la section [ENABLE] sans rien écrire.",
-  f"The easy way: from “What writes” or the disassembler, {ui('Créer un script NOP','Create NOP script')}. CheatMagic generates the signature and the script. To write one by hand: {ui('Nouveau script…','New script')} below the table. The {ui('Vérifier','Check')} button tests the [ENABLE] section without writing anything.")
+p(f"Le plus simple : depuis « Qu'est-ce qui écrit » ou le désassembleur, {ui('Créer un script…')}, puis {ui('NOP')} ou un nouveau code, et {ui('Créer un script')}. CheatMagic génère la signature et le script. Pour en écrire un à la main : {ui('Nouveau script…')} sous la table. Le bouton {ui('Vérifier')} teste la section [ENABLE] sans rien écrire.",
+  f"The easy way: from “What writes” or the disassembler, {ui('Créer un script…')}, then {ui('NOP')} or new code, and {ui('Créer un script')}. CheatMagic generates the signature and the script. To write one by hand: {ui('Nouveau script…','New script')} below the table. The {ui('Vérifier','Check')} button tests the [ENABLE] section without writing anything.")
 code('''[ENABLE]
 aobscanmodule(DMG, testgame, 89 47 10 85 C0)   // cherche la signature dans le module
 registersymbol(DMG)                            // rend DMG utilisable ailleurs
@@ -306,8 +412,46 @@ table([("Élément","Element"),("Syntaxe","Syntax"),("Rôle","Purpose")],[
  ["",c("aobscanregion(nom, début, fin, motif)"),("Cherche entre deux adresses.","Searches between two addresses.")],
  [("Symboles","Symbols"),c("define(nom, expr)")+" · "+c("registersymbol(nom)")+" · "+c("unregistersymbol(nom)"),("Nomme une adresse ; un symbole enregistré est utilisable dans la table et les autres scripts.","Names an address; a registered symbol can be used in the table and in other scripts.")],
  [("Commentaires","Comments"),c("// …")+" · "+c("{ … }"),""]])
-note('info',"Les nombres sont en hexadécimal par défaut, comme dans Cheat Engine. Les écritures d'un script sont transactionnelles : si l'une échoue, celles déjà faites sont annulées. Il n'y a pas (encore) d'assembleur intégré : <code>alloc</code>, <code>jmp</code> et l'injection de code ne sont pas pris en charge.",
-     "Numbers are hexadecimal by default, as in Cheat Engine. A script's writes are transactional: if one fails, those already done are rolled back. There is no built-in assembler (yet): <code>alloc</code>, <code>jmp</code> and code injection are not supported.")
+note('info',"Les nombres sont en hexadécimal par défaut, comme dans Cheat Engine, y compris dans les instructions (<code>sub eax, 10</code> retire 16 ; <code>#10</code> = décimal). Les écritures d'un script sont transactionnelles : si l'une échoue, celles déjà faites sont annulées et la mémoire réservée est libérée.",
+     "Numbers are hexadecimal by default, as in Cheat Engine, including in instructions (<code>sub eax, 10</code> subtracts 16; <code>#10</code> = decimal). A script's writes are transactional: if one fails, those already done are rolled back and reserved memory is freed.")
+
+h3('inject','Injection de code','Code injection')
+p("Remplacer une instruction ne permet d'écrire que dans la place qu'elle occupe. Pour ajouter du code (une condition, un calcul), le script réserve une zone de mémoire exécutable dans le jeu, y place le nouveau code, et remplace l'instruction d'origine par un saut vers cette zone. À la fin, le code revient juste après l'instruction détournée.",
+  "Replacing an instruction only lets you write within the space it takes. To add code (a condition, a calculation), the script reserves an executable memory area in the game, puts the new code there, and replaces the original instruction with a jump to that area. At the end, the code jumps back right after the diverted instruction.")
+p(f"Dans le désassembleur, clic droit › {ui('Créer un script d\'injection de code…')} prépare tout : la signature, la zone réservée près du module, le détour, et une copie du code d'origine (sauts et accès <code>[rip ± X]</code> recalculés). Il reste à écrire vos instructions à l'endroit indiqué.",
+  f"In the disassembler, right-click › {ui('Créer un script d\'injection de code…')} sets everything up: the signature, the reserved area near the module, the detour, and a copy of the original code (jumps and <code>[rip ± X]</code> accesses recomputed). All that is left is to write your instructions at the marked spot.")
+code('''[ENABLE]
+// Injection de code à testgame+13B6
+aobscanmodule(cm_inject_13B6, testgame, 89 47 10 85 C0 7E 03)
+alloc(newmem, 1000, cm_inject_13B6)   // mémoire exécutable près du code
+label(code)
+label(return)
+
+newmem:
+  mov eax, #100                       // ajouté : la vie repart à 100
+
+code:                                 // code d'origine recopié
+  mov dword ptr [rdi + 0x10], eax
+  test eax, eax
+  jmp return
+
+cm_inject_13B6:
+  jmp newmem                          // détour (5 octets)
+return:
+registersymbol(cm_inject_13B6)
+
+[DISABLE]
+cm_inject_13B6:
+  db 89 47 10 85 C0
+unregistersymbol(cm_inject_13B6)
+dealloc(newmem)''',("Exemple : le modèle généré pour l'écriture de la vie de testgame, complété d'une ligne. La vie repart à 100 à chaque dégât.","Example: the template generated for testgame's health write, plus one line. Health goes back to 100 on every hit."))
+table([("Élément","Element"),("Syntaxe","Syntax"),("Rôle","Purpose")],[
+ [("Mémoire","Memory"),c("alloc(nom, taille[, près_de])"),("Réserve de la mémoire exécutable, près d'une adresse ou d'un module pour que les sauts tiennent sur 5 octets.","Reserves executable memory, near an address or module so jumps fit in 5 bytes.")],
+ ["",c("dealloc(nom)"),("Libère la zone à la désactivation.","Frees the area on disable.")],
+ [("Étiquettes","Labels"),c("label(nom)")+" · "+c("nom:"),("Déclare puis place une étiquette, utilisable avant sa définition.","Declares then places a label, usable before its definition.")],
+ [("Instructions","Instructions"),c("mov eax, [monSymbole]")+" · "+c("jmp return"),("Toute ligne qui n'est pas une commande est assemblée. Opérandes : registres, nombres, symboles, étiquettes, expressions <code>\"jeu\"+1234</code>.","Any line that is not a command is assembled. Operands: registers, numbers, symbols, labels, <code>\"game\"+1234</code> expressions.")]])
+note('warn',"Sous Linux, réserver de la mémoire passe par ptrace : une surveillance « Qu'est-ce qui écrit » ne doit pas être active au même moment. Les jeux Linux 32 bits ne sont pas pris en charge pour l'injection.",
+     "On Linux, reserving memory goes through ptrace: a “What writes” watch must not be active at the same time. 32-bit Linux games are not supported for injection.")
 
 h2('trainer','Générer un trainer','Generating a trainer')
 p(f"{ui('Fichier › Générer un trainer autonome…')} ou {k('Ctrl')}+{k('T')} transforme la table en un exécutable unique, sans dépendance, à donner tel quel. Il attend le jeu, s'y attache et applique les cheats par raccourcis clavier globaux ou d'un clic.",
@@ -322,8 +466,10 @@ table([("Champ","Field"),("Rôle","Purpose")],[
  [ui("Icône","Icon"),("Image carrée : icône de la fenêtre et du <code>.exe</code> Windows. Facultatif.","Square image: window icon and Windows <code>.exe</code> icon. Optional.")],
  [ui("Couleur d'accent","Accent colour"),("Couleur du cadre, des touches et du scroller.","Colour of the frame, key badges and scroller.")],
  [ui("Plateforme cible","Target platform"),("Linux (binaire statique) ou Windows (<code>.exe</code>). Les deux se génèrent depuis Linux si MinGW était présent à la compilation.","Linux (static binary) or Windows (<code>.exe</code>). Both can be generated from Linux if MinGW was available at build time.")]])
-p("Pour chaque entrée de la table, choisissez si elle est incluse, son action et son raccourci (F1–F12, chiffres, pavé numérique, lettres) :",
-  "For each table entry, choose whether it is included, its action and its hotkey (F1–F12, digits, numpad, letters):")
+p("Pour chaque entrée de la table, choisissez si elle est incluse, son action, son raccourci (F1–F12, chiffres, pavé numérique, lettres) et, si vous voulez, des modificateurs (Ctrl, Alt, Maj, seuls ou combinés) :",
+  "For each table entry, choose whether it is included, its action, its hotkey (F1–F12, digits, numpad, letters) and, if you wish, modifiers (Ctrl, Alt, Shift, alone or combined):")
+note('info',"Une lettre ou un chiffre seul se déclenche dès que vous le tapez en jeu : donnez-lui un modificateur. Un raccourci ne part que si les modificateurs enfoncés sont <strong>exactement</strong> ceux choisis : F1 ne réagit pas à Ctrl+F1, et inversement.",
+     "A bare letter or digit fires whenever you type it in game: give it a modifier. A hotkey only fires when the modifiers held are <strong>exactly</strong> the chosen ones: F1 does not react to Ctrl+F1, and vice versa.")
 table([("Action","Action"),("Effet à chaque appui","Effect on each press"),("Exemple","Example")],[
  [ui("Geler / dégeler","Freeze / unfreeze"),("Écrit la valeur et la maintient ; un second appui relâche.","Writes the value and holds it; a second press releases.")," "+bi("Vie bloquée à 999","Health locked at 999")],
  [ui("Définir la valeur","Set value"),("Écrit la valeur une fois.","Writes the value once."),bi("Munitions à 99","Ammo to 99")],
@@ -363,7 +509,7 @@ ul([(f"{ui('Nouveau scan')}, {ui('Type de valeur')} : Float, {ui('Type de scan')
     (f"Alternez {ui('A augmenté')} / {ui('A changé')} quand le mana bouge et {ui('N' + chr(39) + 'a pas changé')} juste après un scan, jusqu'à quelques résultats.", f"Alternate {ui('A augmenté','Increased')} / {ui('A changé','Changed')} when mana moves and {ui('N' + chr(39) + 'a pas changé','Unchanged')} right after a scan, down to a few results.")],True)
 h3('tut4','4. Rendre la vie invincible (script)','4. Make health invincible (script)')
 ul([(f"Clic droit sur la vie › {ui('Qu' + chr(39) + 'est-ce qui écrit à cette adresse ?')}.", f"Right-click health › {ui('Qu' + chr(39) + 'est-ce qui écrit à cette adresse ?','What writes to this address?')}."),
-    (f"Quand l'instruction apparaît, sélectionnez-la et cliquez {ui('Créer un script NOP')}, puis {ui('Arrêter')}.", f"When the instruction shows up, select it and click {ui('Créer un script NOP','Create NOP script')}, then {ui('Arrêter','Stop')}."),
+    (f"Quand l'instruction apparaît, sélectionnez-la et cliquez {ui('Créer un script…')}, puis {ui('NOP')} et {ui('Créer un script')}, enfin {ui('Arrêter')}.", f"When the instruction shows up, select it and click {ui('Créer un script…')}, then {ui('NOP')} and {ui('Créer un script')}, finally {ui('Arrêter','Stop')}."),
     ("Cochez le script dans la table : la vie cesse de baisser. Décochez : le code d'origine revient.","Tick the script in the table: health stops dropping. Untick: the original code is back.")],True)
 h3('tut5','5. Obtenir une adresse stable (pointeurs)','5. Get a stable address (pointers)')
 ul([(f"Clic droit sur la vie › {ui('Scan de pointeurs pour cette adresse…')}, {ui('Lancer le scan')}.", f"Right-click health › {ui('Scan de pointeurs pour cette adresse…','Pointer scan for this address')}, {ui('Lancer le scan','Start scan')}."),
@@ -384,7 +530,7 @@ table([("Raccourci","Shortcut"),("Action","Action")],[
  [k('Ctrl')+'+'+k('N')+' · '+k('Ctrl')+'+'+k('O')+' · '+k('Ctrl')+'+'+k('S'),("Nouvelle table · Ouvrir · Enregistrer","New table · Open · Save")],
  [bi(k('Espace'),k('Space')),("Activer / désactiver les lignes sélectionnées de la table","Toggle the selected table rows")],
  [bi(k('Suppr'),k('Del')),("Supprimer les lignes sélectionnées","Delete the selected rows")],
- [bi("Double-clic","Double-click"),("Résultat : ajouter à la table · Valeur : la modifier","Result: add to table · Value: edit it")]])
+ [bi("Double-clic","Double-click"),("Résultat : ajouter à la table · Valeur : la modifier · Groupe : replier / déplier","Result: add to table · Value: edit it · Group: collapse / expand")]])
 
 h2('faq','Dépannage','Troubleshooting')
 table([("Symptôme","Symptom"),("Cause probable et solution","Likely cause and fix")],[

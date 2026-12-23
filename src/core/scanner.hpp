@@ -40,8 +40,12 @@ struct ScanParams {
     ScanType scan = ScanType::Exact;
     std::string value1, value2;
     bool hex = false;
+    // Entiers : comparaisons (plus grand, plus petit, entre, a augmenté…) signées ou non.
+    Sign sign = Sign::Default;
     FloatRounding rounding = FloatRounding::Rounded;
     bool caseSensitive = true;
+    // « Pas » : garde ce qui NE correspond PAS (tout sauf 100, hors de l'intervalle…).
+    bool invert = false;
     uint64_t start = 0;
     uint64_t end = 0x7FFFFFFFFFFFULL;
     int writable = 1;   // 1 = oui, 0 = non, -1 = indifférent

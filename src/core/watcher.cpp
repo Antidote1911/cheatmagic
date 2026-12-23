@@ -62,6 +62,25 @@ uint64_t dr7For(int len, WatchKind k)
 }
 } // namespace
 
+namespace {
+std::mutex gHooksMtx;
+std::map<uint32_t, DebugHooks*> gHooks;
+} // namespace
+
+DebugHooks* debugHooksFor(uint32_t pid)
+{
+    std::lock_guard lock(gHooksMtx);
+    auto it = gHooks.find(pid);
+    return it == gHooks.end() ? nullptr : it->second;
+}
+
+void registerDebugHooks(uint32_t pid, DebugHooks* hooks)
+{
+    std::lock_guard lock(gHooksMtx);
+    if (hooks) gHooks[pid] = hooks;
+    else gHooks.erase(pid);
+}
+
 Watcher::Watcher() = default;
 Watcher::~Watcher() { stop(); }
 
@@ -77,6 +96,30 @@ std::vector<WatchHit> Watcher::hits() const
     std::vector<WatchHit> out;
     for (auto& [ip, h] : hits_) out.push_back(h);
     return out;
+}
+
+std::vector<ProbedAddress> Watcher::probed() const
+{
+    std::lock_guard lock(mtx_);
+    std::vector<ProbedAddress> out;
+    for (auto& [a, p] : probed_) out.push_back(p);
+    return out;
+}
+
+void Watcher::record(const CpuRegisters& regs, uint32_t threadId)
+{
+    auto& h = hits_[regs.rip];
+    h.ip = regs.rip;
+    ++h.count;
+    h.threadId = threadId;
+    h.regs = regs;
+    if (probe_ && kind_ == WatchKind::Execute)
+        if (auto a = probe_(regs)) {
+            auto& p = probed_[*a];
+            p.address = *a;
+            ++p.count;
+            p.regs = regs;
+        }
 }
 
 bool Watcher::start(uint32_t pid, uint64_t address, int len, WatchKind kind, std::string* error)
@@ -95,11 +138,37 @@ bool Watcher::start(uint32_t pid, uint64_t address, int len, WatchKind kind, std
     {
         std::lock_guard lock(mtx_);
         hits_.clear();
+        probed_.clear();
         error_.clear();
     }
     stop_ = false;
     ready_ = false;
     running_ = true;
+    // Débogueur attaché : il est seul à pouvoir tracer le processus, la surveillance passe par lui.
+    if (auto* hooks = debugHooksFor(pid)) {
+        std::string err;
+        hookId_ = hooks->addLogBreakpoint(
+            address, kind, len,
+            [this](const CpuRegisters& regs, uint32_t tid) {
+                std::lock_guard lock(mtx_);
+                record(regs, tid);
+            },
+            [this] {
+                std::lock_guard lock(mtx_);
+                error_ = T("Le débogueur s'est détaché : surveillance arrêtée.");
+                hooks_ = nullptr;
+                hookId_ = 0;
+                running_ = false;
+            },
+            &err);
+        if (!hookId_) {
+            running_ = false;
+            if (error) *error = err;
+            return false;
+        }
+        hooks_ = hooks;
+        return true;
+    }
     thread_ = std::thread([this] { loop(); });
     auto t0 = std::chrono::steady_clock::now();
     while (!ready_ && std::chrono::steady_clock::now() - t0 < std::chrono::seconds(5))
@@ -114,6 +183,14 @@ bool Watcher::start(uint32_t pid, uint64_t address, int len, WatchKind kind, std
 
 void Watcher::stop()
 {
+    DebugHooks* hooks = nullptr;
+    int id = 0;
+    {
+        std::lock_guard lock(mtx_);
+        std::swap(hooks, hooks_);
+        std::swap(id, hookId_);
+    }
+    if (hooks && id) hooks->removeLogBreakpoint(id);
     stop_ = true;
     if (thread_.joinable()) thread_.join();
     running_ = false;
@@ -239,12 +316,9 @@ void Watcher::loop()
                 ::ptrace(PTRACE_GETREGS, tid, nullptr, &r);
                 {
                     std::lock_guard lock(mtx_);
-                    auto& h = hits_[r.rip];
-                    h.ip = r.rip;
-                    ++h.count;
-                    h.threadId = static_cast<uint32_t>(tid);
-                    h.regs = CpuRegisters{r.rax, r.rbx, r.rcx, r.rdx, r.rsi, r.rdi, r.rbp, r.rsp, r.r8, r.r9,
-                                          r.r10, r.r11, r.r12, r.r13, r.r14, r.r15, r.rip, r.eflags};
+                    record(CpuRegisters{r.rax, r.rbx, r.rcx, r.rdx, r.rsi, r.rdi, r.rbp, r.rsp, r.r8, r.r9, r.r10,
+                                        r.r11, r.r12, r.r13, r.r14, r.r15, r.rip, r.eflags},
+                           static_cast<uint32_t>(tid));
                 }
                 ::ptrace(PTRACE_POKEUSER, tid, reinterpret_cast<void*>(kDrOff + 6 * sizeof(long)), nullptr);
                 if (kind_ == WatchKind::Execute) {
@@ -378,11 +452,7 @@ void Watcher::loop()
                 }
                 if (ours) {
                     std::lock_guard lock(mtx_);
-                    auto& h = hits_[regs.rip];
-                    h.ip = regs.rip;
-                    ++h.count;
-                    h.threadId = ev.dwThreadId;
-                    h.regs = regs;
+                    record(regs, ev.dwThreadId);
                 } else {
                     cont = DBG_EXCEPTION_NOT_HANDLED;
                 }

@@ -25,10 +25,27 @@ enum class ValueType : uint8_t {
 constexpr bool isNumeric(ValueType t) { return t <= ValueType::Double; }
 constexpr bool isFloating(ValueType t) { return t == ValueType::Float || t == ValueType::Double; }
 
+constexpr bool isInteger(ValueType t) { return t <= ValueType::Int64; }
+
+// Lecture des entiers : signée ou non. Par défaut l'octet est non signé (0..255) et les autres
+// tailles signées.
+enum class Sign : uint8_t { Default, Signed, Unsigned };
+constexpr bool isSignedType(ValueType t, Sign s)
+{
+    return s == Sign::Default ? t != ValueType::Byte : s == Sign::Signed;
+}
+// Forme canonique : Default quand le choix correspond au comportement par défaut du type.
+constexpr Sign makeSign(ValueType t, bool isSigned)
+{
+    return isSigned == isSignedType(t, Sign::Default) ? Sign::Default : (isSigned ? Sign::Signed : Sign::Unsigned);
+}
+
 // Taille fixe du type, 0 pour les types à longueur variable.
 size_t fixedSize(ValueType t);
 // Vrai si v tient dans le type entier, lu comme signé ou non signé (ex. octet : -128..255).
 bool intFitsType(ValueType t, int64_t v);
+// Vrai si v est dans l'intervalle exact du type, signé ou non signé (toujours vrai sur 8 octets).
+bool intInRange(ValueType t, int64_t v, bool isSigned);
 // Identifiant stable (sérialisation) : "int32", "float"...
 const char* valueTypeId(ValueType t);
 // Libellé affiché à l'utilisateur.
@@ -46,7 +63,7 @@ struct Pattern {
 // Convertit un texte saisi en octets à écrire en mémoire.
 std::optional<std::vector<uint8_t>> encodeValue(ValueType t, std::string_view text, bool hex = false);
 // Formate des octets lus en mémoire.
-std::string formatValue(ValueType t, const uint8_t* data, size_t len, bool hex = false);
+std::string formatValue(ValueType t, const uint8_t* data, size_t len, bool hex = false, Sign sign = Sign::Default);
 // "48 8B ?? 05 *? ..." ou "488B??05"
 std::optional<Pattern> parsePattern(std::string_view text);
 std::string toHex(const uint8_t* data, size_t len, bool spaced = true);

@@ -12,6 +12,10 @@
 
 #include <memory>
 
+namespace cm {
+class DebugSession;
+}
+
 class QCheckBox;
 class QComboBox;
 class QLabel;
@@ -47,9 +51,18 @@ private:
     void buildMenus();
     QWidget* buildScanPanel();
     void chooseProcess();
-    void launchExecutable();
+    void launchExecutable(bool underDebugger);
+    cm::DebugSession* debugSession();
+    bool attachDebugger();
+    void toggleDebugger();
+    void reapLaunched();
+    void openStructure(const QString& expression);
+    void openRegions();
+    void applySpeed();
     void detach(const QString& reason = {});
     void togglePause();
+    // Lance un débogueur externe (edb, x64dbg…) attaché au processus ouvert.
+    void openExternalDebugger(bool choose);
     void updateProcessUi();
     void updateScanUi();
     void updateScanTypes();
@@ -61,7 +74,14 @@ private:
 
     void addResultsToTable(const QList<int>& rows);
     void addAddressManually();
-    void addEntry(const QString& description, const QString& address, cm::ValueType type, int length = 0);
+    void addEntry(const QString& description, const QString& address, cm::ValueType type, int length = 0,
+                  cm::Sign sign = cm::Sign::Default);
+    // Signe choisi dans le panneau de scan pour le type courant.
+    cm::Sign scanSign() const;
+    void removeTableRows(const QList<int>& rows);
+    void newGroup(const QList<int>& rows);
+    // Masque les lignes des groupes repliés.
+    void applyCollapsedRows();
     void addScriptEntry(const QString& description, const QString& script);
     void editScript(int row);
     void changeValue(const QList<int>& rows);
@@ -84,6 +104,7 @@ private:
     void error(const QString& msg);
 
     cm::Process proc_;
+    std::unique_ptr<cm::DebugSession> debugger_; // détruit avant proc_
     std::unique_ptr<cm::Scanner> scanner_;
     CheatTableModel* table_ = nullptr;
     ScanResultsModel* results_ = nullptr;
@@ -96,6 +117,10 @@ private:
     QLineEdit* value2_ = nullptr;
     QLabel* andLabel_ = nullptr;
     QCheckBox* hex_ = nullptr;
+    QCheckBox* invert_ = nullptr;
+    QCheckBox* speedOn_ = nullptr;
+    class QDoubleSpinBox* speed_ = nullptr;
+    QCheckBox* signed_ = nullptr;
     QComboBox* scanType_ = nullptr;
     QComboBox* valueType_ = nullptr;
     QComboBox* rounding_ = nullptr;
@@ -114,6 +139,8 @@ private:
     QSpinBox* alignment_ = nullptr;
     QProgressBar* progress_ = nullptr;
     QAction* pauseAct_ = nullptr;
+    QAction* debugAct_ = nullptr;
+    uint32_t launchedPid_ = 0; // enfant lancé sous le débogueur (à récupérer à sa fin)
 
     QTimer refreshTimer_, freezeTimer_, progressTimer_;
     QFutureWatcher<ScanOutcome> scanWatcher_;

@@ -19,13 +19,14 @@ public:
     QVariant data(const QModelIndex& index, int role) const override;
     QVariant headerData(int section, Qt::Orientation o, int role) const override;
 
-    void setResults(std::vector<cm::ScanHit> hits, cm::ValueType type, bool hex);
+    void setResults(std::vector<cm::ScanHit> hits, cm::ValueType type, bool hex, cm::Sign sign);
     void clear();
     void refreshValues(int firstRow, int lastRow);
     uint64_t address(int row) const { return hits_[static_cast<size_t>(row)].address; }
     size_t valueSize(int row) const { return hits_[static_cast<size_t>(row)].value.size(); }
     cm::ValueType type() const { return type_; }
-    void setHex(bool hex);
+    void setHex(bool hex) { setFormat(hex, sign_); }
+    void setSign(cm::Sign sign) { setFormat(hex_, sign); }
 
 private:
     cm::Process& proc_;
@@ -34,4 +35,6 @@ private:
     std::vector<bool> isStatic_;
     cm::ValueType type_ = cm::ValueType::Int32;
     bool hex_ = false;
+    cm::Sign sign_ = cm::Sign::Default;
+    void setFormat(bool hex, cm::Sign sign);
 };

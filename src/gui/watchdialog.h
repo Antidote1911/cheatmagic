@@ -25,11 +25,13 @@ public:
 signals:
     void showDisassembly(uint64_t address);
     void addScript(const QString& description, const QString& script);
+    // Registres au dernier passage sur une instruction exécutée (surveillance d'exécution).
+    void registersSeen(uint64_t ip, const cm::CpuRegisters& regs);
 
 private:
     void refresh();
     uint64_t instructionAddress(const cm::WatchHit& h);
-    void createNopScript();
+    void createScript();
     cm::Process& proc_;
     cm::Watcher watcher_;
     cm::WatchKind kind_;

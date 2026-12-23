@@ -1,12 +1,28 @@
 // Partie commune (multiplateforme) de Process.
 #include "process_impl.hpp"
 #include "types.hpp"
+#include "watcher.hpp"
 
 #include <algorithm>
 
 namespace cm {
 
 Process::Process() : d(std::make_unique<Impl>()) {}
+
+size_t Process::read(uint64_t address, void* buffer, size_t size) const
+{
+    size_t n = readRaw(address, buffer, size);
+    if (n && d->opened)
+        if (auto* hooks = debugHooksFor(d->pid)) hooks->maskRead(address, buffer, n);
+    return n;
+}
+
+bool Process::write(uint64_t address, const void* buffer, size_t size)
+{
+    if (d->opened && size)
+        if (auto* hooks = debugHooksFor(d->pid)) return hooks->writeThrough(address, buffer, size);
+    return writeRaw(address, buffer, size);
+}
 Process::~Process() { close(); }
 
 bool Process::isOpen() const { return d->opened; }
@@ -19,6 +35,39 @@ std::string Process::lastError() const
 {
     std::lock_guard lock(d->errMtx);
     return d->lastError;
+}
+
+std::vector<uint64_t> allocationCandidates(const std::vector<MemoryRegion>& regions, uint64_t size, uint64_t nearAddress,
+                                           uint64_t granularity, uint64_t lowest, uint64_t highest)
+{
+    std::vector<std::pair<uint64_t, uint64_t>> used;
+    for (auto& r : regions) used.emplace_back(r.base, r.end());
+    std::sort(used.begin(), used.end());
+    const uint64_t g = granularity;
+    auto up = [g](uint64_t v) { return (v + g - 1) / g * g; };
+    auto down = [g](uint64_t v) { return v / g * g; };
+    const uint64_t reach = 0x7FF00000ull; // marge sous 2 Gio pour le code et les données
+    std::vector<uint64_t> out;
+    uint64_t prev = lowest;
+    for (size_t i = 0; i <= used.size(); ++i) {
+        const uint64_t gapStart = up(std::max(prev, lowest));
+        const uint64_t gapEnd = i < used.size() ? std::min(used[i].first, highest) : highest;
+        if (i < used.size()) prev = std::max(prev, used[i].second);
+        if (gapEnd <= gapStart || gapEnd - gapStart < size) continue;
+        // Point du trou le plus proche de 'nearAddress'.
+        uint64_t cand;
+        if (nearAddress <= gapStart) cand = gapStart;
+        else if (nearAddress >= gapEnd - size) cand = down(gapEnd - size);
+        else cand = up(nearAddress);
+        if (cand < gapStart || cand + size > gapEnd) continue;
+        if (nearAddress && (cand > nearAddress ? cand - nearAddress : nearAddress - cand) > reach) continue;
+        out.push_back(cand);
+    }
+    std::sort(out.begin(), out.end(), [nearAddress](uint64_t a, uint64_t b) {
+        return (a > nearAddress ? a - nearAddress : nearAddress - a) < (b > nearAddress ? b - nearAddress : nearAddress - b);
+    });
+    if (out.size() > 64) out.resize(64);
+    return out;
 }
 
 std::optional<uint64_t> Process::readPointer(uint64_t address) const

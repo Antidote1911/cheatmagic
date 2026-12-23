@@ -1,7 +1,9 @@
 #include "hotkeys.hpp"
 
 #include <algorithm>
+#include <cctype>
 #include <string>
+#include <utility>
 
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
@@ -48,10 +50,15 @@ void HotkeyReader::init(const std::vector<HotKey>& keys, bool)
 std::vector<HotKey> HotkeyReader::poll()
 {
     std::vector<HotKey> out;
+    uint16_t mods = 0;
+    if (GetAsyncKeyState(VK_CONTROL) & 0x8000) mods |= cm::kHotkeyCtrl;
+    if (GetAsyncKeyState(VK_MENU) & 0x8000) mods |= cm::kHotkeyAlt;
+    if (GetAsyncKeyState(VK_SHIFT) & 0x8000) mods |= cm::kHotkeyShift;
     for (size_t i = 0; i < keys_.size(); ++i) {
-        int vk = vkFor(keys_[i]);
+        int vk = vkFor(cm::hotkeyBase(keys_[i]));
         bool down = vk && (GetAsyncKeyState(vk) & 0x8000);
-        if (down && !prev_[i]) out.push_back(keys_[i]);
+        // Déclenché à l'appui de la touche, si les modificateurs sont exactement ceux demandés.
+        if (down && !prev_[i] && mods == cm::hotkeyMods(keys_[i])) out.push_back(keys_[i]);
         prev_[i] = down;
     }
     return out;
@@ -106,6 +113,32 @@ bool testBit(const unsigned long* bits, int bit)
     return (bits[bit / kBits] >> (bit % kBits)) & 1;
 }
 
+// Touches de modification : un bit par touche physique (gauche / droite).
+const std::pair<int, unsigned> kModKeys[] = {{KEY_LEFTCTRL, 1},  {KEY_RIGHTCTRL, 2},  {KEY_LEFTALT, 4},
+                                             {KEY_RIGHTALT, 8},  {KEY_LEFTSHIFT, 16}, {KEY_RIGHTSHIFT, 32}};
+
+unsigned modKeyBit(int code)
+{
+    for (auto& [key, bit] : kModKeys)
+        if (key == code) return bit;
+    return 0;
+}
+
+uint16_t modsOf(unsigned held)
+{
+    return static_cast<uint16_t>((held & 3 ? cm::kHotkeyCtrl : 0) | (held & 12 ? cm::kHotkeyAlt : 0) |
+                                 (held & 48 ? cm::kHotkeyShift : 0));
+}
+
+// Modificateurs xterm d'une séquence CSI (« ESC [ 1 ; 5 P » = Ctrl+F1) : paramètre - 1,
+// bit 0 = Maj, bit 1 = Alt, bit 2 = Ctrl.
+uint16_t modsFromCsi(int param)
+{
+    const int m = param > 0 ? param - 1 : 0;
+    return static_cast<uint16_t>((m & 1 ? cm::kHotkeyShift : 0) | (m & 2 ? cm::kHotkeyAlt : 0) |
+                                 (m & 4 ? cm::kHotkeyCtrl : 0));
+}
+
 } // namespace
 
 HotKey hotkeyFromEvdev(int code) { return fromEvdev(code); }
@@ -127,9 +160,14 @@ void HotkeyReader::init(const std::vector<HotKey>& keys, bool terminal)
         int fd = ::open(path.c_str(), O_RDONLY | O_NONBLOCK | O_CLOEXEC);
         if (fd < 0) continue;
         unsigned long bits[KEY_MAX / (sizeof(unsigned long) * 8) + 1] = {};
-        if (::ioctl(fd, EVIOCGBIT(EV_KEY, sizeof(bits)), bits) >= 0 && testBit(bits, KEY_A) && testBit(bits, KEY_F1))
+        if (::ioctl(fd, EVIOCGBIT(EV_KEY, sizeof(bits)), bits) >= 0 && testBit(bits, KEY_A) && testBit(bits, KEY_F1)) {
             fds_.push_back(fd);
-        else
+            // Modificateurs déjà enfoncés au lancement.
+            unsigned long down[KEY_MAX / (sizeof(unsigned long) * 8) + 1] = {};
+            if (::ioctl(fd, EVIOCGKEY(sizeof(down)), down) >= 0)
+                for (auto& [key, bit] : kModKeys)
+                    if (testBit(down, key)) held_ |= bit;
+        } else
             ::close(fd);
     }
     global_ = !fds_.empty();
@@ -154,8 +192,15 @@ std::vector<HotKey> HotkeyReader::poll()
         input_event ev[64];
         ssize_t n;
         while ((n = ::read(fd, ev, sizeof(ev))) > 0) {
-            for (size_t i = 0; i < static_cast<size_t>(n) / sizeof(input_event); ++i)
-                if (ev[i].type == EV_KEY && ev[i].value == 1) add(fromEvdev(ev[i].code));
+            for (size_t i = 0; i < static_cast<size_t>(n) / sizeof(input_event); ++i) {
+                if (ev[i].type != EV_KEY) continue;
+                if (unsigned bit = modKeyBit(ev[i].code)) {
+                    if (ev[i].value) held_ |= bit;
+                    else held_ &= ~bit;
+                } else if (ev[i].value == 1) {
+                    add(cm::makeHotkey(fromEvdev(ev[i].code), modsOf(held_)));
+                }
+            }
         }
     }
     if (!rawTerm_) return out;
@@ -163,27 +208,39 @@ std::vector<HotKey> HotkeyReader::poll()
     ssize_t n = ::read(STDIN_FILENO, buf, sizeof(buf));
     if (n <= 0 || global_) return out; // evdev actif : le terminal est seulement vidé
     std::string s(buf, static_cast<size_t>(n));
-    static const std::pair<const char*, HotKey> seqs[] = {
-        {"\x1bOP", HotKey::F1},    {"\x1bOQ", HotKey::F2},    {"\x1bOR", HotKey::F3},    {"\x1bOS", HotKey::F4},
-        {"\x1b[11~", HotKey::F1},  {"\x1b[12~", HotKey::F2},  {"\x1b[13~", HotKey::F3},  {"\x1b[14~", HotKey::F4},
-        {"\x1b[15~", HotKey::F5},  {"\x1b[17~", HotKey::F6},  {"\x1b[18~", HotKey::F7},  {"\x1b[19~", HotKey::F8},
-        {"\x1b[20~", HotKey::F9},  {"\x1b[21~", HotKey::F10}, {"\x1b[23~", HotKey::F11}, {"\x1b[24~", HotKey::F12},
-        {"\x1b[[A", HotKey::F1},   {"\x1b[[B", HotKey::F2},   {"\x1b[[C", HotKey::F3},   {"\x1b[[D", HotKey::F4},
-        {"\x1b[[E", HotKey::F5}};
+    // Touches de fonction : « ESC O P..S », « ESC [ [ A..E » (console Linux), « ESC [ n ~ » et,
+    // avec modificateurs, « ESC [ 1 ; m P..S » / « ESC [ n ; m ~ ».
+    auto fkey = [](int n) { return static_cast<HotKey>(n); };
     size_t i = 0;
     while (i < s.size()) {
         if (s[i] == '\x1b') {
-            bool matched = false;
-            for (auto& [seq, k] : seqs) {
-                size_t len = std::strlen(seq);
-                if (s.compare(i, len, seq) == 0) {
-                    add(k);
-                    i += len;
-                    matched = true;
-                    break;
+            ++i;
+            if (i + 1 < s.size() && s[i] == 'O' && s[i + 1] >= 'P' && s[i + 1] <= 'S') {
+                add(fkey(1 + s[i + 1] - 'P'));
+                i += 2;
+            } else if (i + 2 < s.size() && s[i] == '[' && s[i + 1] == '[' && s[i + 2] >= 'A' && s[i + 2] <= 'E') {
+                add(fkey(1 + s[i + 2] - 'A'));
+                i += 3;
+            } else if (i < s.size() && s[i] == '[') {
+                int params[2] = {0, 0}, np = 0;
+                size_t j = i + 1;
+                for (; j < s.size() && (std::isdigit(static_cast<unsigned char>(s[j])) || s[j] == ';'); ++j) {
+                    if (s[j] == ';') ++np;
+                    else if (np < 2) params[np] = std::min(params[np] * 10 + (s[j] - '0'), 999);
                 }
+                if (j >= s.size()) break; // séquence incomplète
+                const char fin = s[j];
+                i = j + 1;
+                int f = 0;
+                if (fin == '~') {
+                    static const int codes[12] = {11, 12, 13, 14, 15, 17, 18, 19, 20, 21, 23, 24};
+                    for (int k = 0; k < 12; ++k)
+                        if (codes[k] == params[0]) f = k + 1;
+                } else if (fin >= 'P' && fin <= 'S' && params[0] == 1) {
+                    f = 1 + fin - 'P';
+                }
+                if (f) add(cm::makeHotkey(fkey(f), modsFromCsi(params[1])));
             }
-            if (!matched) ++i;
             continue;
         }
         char c = s[i++];

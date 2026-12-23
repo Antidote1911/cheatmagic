@@ -24,10 +24,11 @@ private:
 #else
     std::vector<int> fds_;
     bool rawTerm_ = false;
+    unsigned held_ = 0; // touches de modification enfoncées (evdev)
 #endif
 };
 
 #ifndef _WIN32
-// Conversion d'un code de touche evdev (= keycode X11 - 8).
+// Conversion d'un code de touche evdev (= keycode X11 - 8), sans modificateur.
 cm::HotKey hotkeyFromEvdev(int code);
 #endif

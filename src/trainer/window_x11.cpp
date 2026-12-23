@@ -4,6 +4,7 @@
 #include "window.hpp"
 
 #include "sysuser.hpp"
+#include "trainer.hpp"
 
 #include <poll.h>
 #include <sys/socket.h>
@@ -451,8 +452,13 @@ bool Window::poll(std::vector<WinEvent>& events)
         const int x = static_cast<int16_t>(rd16(e + 24)) / sc, y = static_cast<int16_t>(rd16(e + 26)) / sc;
         switch (e[0] & 0x7F) {
         case 2: // KeyPress : keycode X11 = code evdev + 8
-            events.push_back({WinEvent::Key, x, y, e[1] - 8});
+        {
+            // État X11 : ShiftMask = 1, ControlMask = 4, Mod1Mask (Alt) = 8.
+            const uint32_t st = rd16(e + 28);
+            const int mods = (st & 4 ? cm::kHotkeyCtrl : 0) | (st & 8 ? cm::kHotkeyAlt : 0) | (st & 1 ? cm::kHotkeyShift : 0);
+            events.push_back({WinEvent::Key, x, y, e[1] - 8, mods});
             break;
+        }
         case 4: // ButtonPress
             if (e[1] == 1 && x >= d_->drag[0] && x < d_->drag[2] && y >= d_->drag[1] && y < d_->drag[3]) {
                 // Déplacement confié au gestionnaire de fenêtres (_NET_WM_MOVERESIZE), après

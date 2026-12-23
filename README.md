@@ -21,17 +21,21 @@ hexadécimale, scripts, trainers, tutoriel pas à pas.
 | Fonction | Détails |
 |---|---|
 | **Scanner de valeurs** | Octet, 2/4/8 octets, float, double, texte (UTF-8 / UTF-16, avec ou sans casse), tableau d'octets avec jokers (`48 8B ?? 05`, demi-octets `4?`). |
-| **Types de scan** | Valeur exacte, plus grande / plus petite que, entre, valeur initiale inconnue, a augmenté / diminué (de…), a changé / n'a pas changé. Arrondi des flottants : arrondi, tronqué, exact. |
+| **Types de scan** | Valeur exacte, plus grande / plus petite que, entre, valeur initiale inconnue, a augmenté / diminué (de…), a changé / n'a pas changé. Arrondi des flottants : arrondi, tronqué, exact. Entiers **signés ou non signés** (affichage et comparaisons). |
 | **Options mémoire** | Plage d'adresses, inscriptible / exécutable (oui / non / indifférent), scan rapide avec alignement, pause du jeu pendant le scan, **restriction à un module**. |
+| **Option « Pas »** | Inverse la recherche : toute valeur sauf 100, hors de l'intervalle, a changé ↔ n'a pas changé. |
+| **Speedhack** | Accélère ou ralentit le jeu (×0,05 à ×50) : bibliothèque `libcmspeed.so` chargée dans le jeu en cours de partie (dlopen distant), qui détourne `clock_gettime` / `gettimeofday`. Temps continu, sans retour en arrière. Jeux Linux 64 bits natifs. |
+| **Dissection de structures** | Mémoire lue comme une suite de champs typés devinés (pointeurs dépliables, entiers, flottants, textes), mise à jour en direct ; ajout d'un champ à la table avec son chemin de pointeurs. Liste des **régions mémoire** (protections, fichiers). |
 | **Annuler le scan** | Retour au résultat précédent. |
-| **Table de triche** | Gel des valeurs (normal, autoriser les hausses, autoriser les baisses), modification de valeur, affichage hexa, expressions d'adresse, scripts. Raccourcis : Espace pour (dés)activer, Suppr pour supprimer. |
+| **Table de triche** | Gel des valeurs (normal, autoriser les hausses, autoriser les baisses), modification de valeur, affichage hexa, signé / non signé, expressions d'adresse, scripts. **Groupes** imbriqués et repliables, dont la case active tout le contenu. Raccourcis : Espace pour (dés)activer, Suppr pour supprimer. |
 | **Expressions d'adresse** | Compatibles CE : `game.exe+1F00`, `"libfoo.so.6"+10`, `[[game.exe+10]+28]+8`, symboles, `#100` (décimal). |
 | **Scan de pointeurs** | Chemins statiques `module+décalage -> … -> cible`, multithread, élagage des impasses, filtrage après redémarrage du jeu, export / import. |
 | **« Qu'est-ce qui écrit / accède à cette adresse ? »** | Points d'arrêt **matériels** (DR0–DR7) : ptrace sous Linux, API de débogage sous Windows (y compris jeux 32 bits WOW64). Liste des instructions, nombre de passages, registres. |
-| **Visualiseur mémoire** | Éditeur hexa (édition directe, octets modifiés en rouge) + désassembleur x86/x64 (Capstone) : suivre les sauts, NOP, restauration, copie. |
-| **Signatures AOB** | Génère une signature unique pour une instruction (adresses relatives remplacées par `??`) et **crée automatiquement un script NOP** robuste aux mises à jour. |
-| **Scripts de patch** | Syntaxe proche de l'Auto Assembler : `[ENABLE]`/`[DISABLE]`, `aobscan`, `aobscanmodule`, `aobscanregion`, `define`, `registersymbol`, `db/dw/dd/dq`, `dd (float)1.5`, `nop N`, `readmem`. Un `[DISABLE]` vide **restaure automatiquement** les octets d'origine. Écritures transactionnelles (tout ou rien). |
-| **Tables** | Format JSON `.cmt` + **import des tables Cheat Engine `.ct`** (adresses, pointeurs, types, groupes). |
+| **Visualiseur mémoire** | Éditeur hexa (édition directe, octets modifiés en rouge) + désassembleur x86/x64 (Capstone) : noms de fonctions (symboles ELF/PE, noms Rust et C++ décodés), cibles des `call` et imports résolus, valeurs des opérandes `[rip ± X]`, flèches de saut, surlignage des registres, références croisées, recherche d'instruction, commentaires et marque-pages enregistrés dans la table. Modifier une instruction (mini-assembleur intégré ou octets), NOP, restauration. « Quelles adresses cette instruction accède-t-elle ? ». |
+| **Débogueur intégré** | Points d'arrêt logiciels (`int3`, invisibles pour les lectures et préservés par les patchs) et matériels (exécution, écriture, accès), **conditionnels** (`rax == 5 && [rdi+10] > #100`) ; pause, continuer, pas à pas détaillé / principal / sortant, exécuter jusqu'au curseur, placer rip ; registres modifiables (+ xmm), pile avec adresses de retour, threads ; **trace** de N instructions avec leurs registres ; **modifier les registres à cet endroit** (le point d'arrêt change des registres et laisse le jeu continuer). **Lancer sous le débogueur** (arrêt au point d'entrée) ou attacher depuis la fenêtre principale. Linux (ptrace) et Windows (API de débogage). Lancement d'un débogueur externe (edb, x64dbg) sur le jeu ouvert. |
+| **Signatures AOB** | Génère une signature unique pour une instruction (adresses relatives remplacées par `??`) et **crée automatiquement un script** (NOP ou instruction modifiée) robuste aux mises à jour. |
+| **Scripts de patch** | Syntaxe proche de l'Auto Assembler : `[ENABLE]`/`[DISABLE]`, `aobscan`, `aobscanmodule`, `aobscanregion`, `define`, `registersymbol`, `db/dw/dd/dq`, `dd (float)1.5`, `nop N`, `readmem`, **injection de code** (`alloc`, `dealloc`, `label`, instructions assemblées, modèle généré depuis le désassembleur). Un `[DISABLE]` vide **restaure automatiquement** les octets d'origine. Écritures transactionnelles (tout ou rien). |
+| **Tables** | Format JSON `.cmt` + **import des tables Cheat Engine `.ct`** (adresses, pointeurs, types, signe, arborescence des groupes). |
 | **Processus** | Liste filtrable, pause / reprise, **lancement d'un exécutable** depuis CheatMagic (et des `.exe` via Wine), détection des jeux Wine/Proton (nom du `.exe` et architecture PE 32/64 bits). |
 | **Trainer autonome** | Voir ci-dessous. |
 
@@ -43,7 +47,7 @@ hexadécimale, scripts, trainers, tutoriel pas à pas.
   est placé dans des fichiers temporaires mappés (`~/.cache/cheatmagic`, ou `CHEATMAGIC_TMPDIR`)
   au lieu de la RAM ; ils disparaissent seuls, même en cas de plantage.
 - Désactivation automatique sans section `[DISABLE]`, scripts transactionnels.
-- Génération de signature AOB + script NOP en un clic depuis le débogueur ou le désassembleur.
+- Génération de signature AOB + script (NOP ou instruction modifiée) depuis le débogueur ou le désassembleur.
 - Trainers **réellement autonomes** et minuscules (binaire statique, aucune DLL), générables pour
   Linux **et** Windows depuis Linux.
 
@@ -51,7 +55,7 @@ hexadécimale, scripts, trainers, tutoriel pas à pas.
 
 Menu **Fichier › Générer un trainer autonome…** (Ctrl+T) : choisissez les entrées de la table, l'action
 (geler / définir / ajouter une valeur, activer un script), un raccourci (F1–F12, chiffres, pavé
-numérique, lettres) et la plateforme cible.
+numérique, lettres, avec ou sans Ctrl / Alt / Maj) et la plateforme cible.
 
 Le trainer est un *stub* précompilé (aucune dépendance) auquel CheatMagic ajoute la configuration.
 Au lancement il attend le jeu, s'y attache, et applique les cheats par raccourcis **globaux** ou d'un
@@ -156,7 +160,7 @@ Lancez CheatMagic en administrateur pour les jeux protégés.
 
 1. Tapez la vie affichée, **Premier scan** ; attendez qu'elle change, retapez-la, **Scan suivant**.
 2. Double-cliquez sur le résultat pour l'ajouter à la table, cochez « Actif » pour la geler.
-3. Clic droit › **Qu'est-ce qui écrit à cette adresse ?** → **Créer un script NOP** : invincibilité.
+3. Clic droit › **Qu'est-ce qui écrit à cette adresse ?** → **Créer un script…** → **NOP** → **Créer un script** : invincibilité.
 4. Clic droit › **Scan de pointeurs** pour obtenir une adresse stable.
 5. **Ctrl+T** pour générer le trainer.
 

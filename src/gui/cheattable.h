@@ -16,14 +16,20 @@ class Process;
 
 enum class FreezeMode { Normal, AllowIncrease, AllowDecrease };
 
+// La table est une liste plate ; l'arborescence vient du niveau (depth) : les enfants d'une ligne
+// sont les lignes suivantes de niveau supérieur. Un groupe est une ligne sans adresse dont la
+// case « Actif » agit sur tout son contenu.
 struct CheatEntry {
-    enum Kind { Value, Script };
+    enum Kind { Value, Script, Group };
     Kind kind = Value;
     QString description = QStringLiteral("Sans description");
     QString address;
     cm::ValueType type = cm::ValueType::Int32;
     int length = 0; // octets pour textes / AOB
     bool hex = false;
+    cm::Sign sign = cm::Sign::Default; // entiers : lecture signée ou non
+    int depth = 0;                     // niveau d'imbrication
+    bool collapsed = false;            // enfants masqués
     bool active = false;
     FreezeMode freeze = FreezeMode::Normal;
     QString script;
@@ -56,8 +62,32 @@ public:
     QVariant headerData(int section, Qt::Orientation o, int role) const override;
 
     void addEntry(const CheatEntry& e);
+    // Supprime les lignes et tout leur contenu.
     void removeEntries(QList<int> rows);
+    // Déplace la ligne et son contenu avant / après sa voisine de même niveau.
     void moveEntry(int row, int delta);
+
+    // ---- arborescence
+    int blockEnd(int row) const; // première ligne après la ligne et ses descendants
+    bool hasChildren(int row) const { return blockEnd(row) > row + 1; }
+    int parentOf(int row) const; // -1 à la racine
+    // Lignes triées, sans celles dont un ancêtre est déjà dans la liste.
+    QList<int> topRows(QList<int> rows) const;
+    // Lignes masquées parce qu'un ancêtre est replié.
+    std::vector<bool> hiddenRows() const;
+    // Groupe : coché si tout son contenu est actif, partiel si une partie seulement.
+    Qt::CheckState checkState(int row) const;
+    void setCollapsed(int row, bool on);
+    // Crée un groupe contenant ces lignes (vide et en fin de table s'il n'y en a aucune).
+    // Retourne la ligne du groupe.
+    int groupRows(const QList<int>& rows, const QString& name);
+    // Supprime l'en-tête du groupe et remonte son contenu d'un niveau.
+    void ungroup(int row);
+    // Déplace ces lignes à la fin du groupe (groupRow = -1 : à la racine). Faux si le groupe
+    // fait lui-même partie des lignes déplacées.
+    bool moveToGroup(const QList<int>& rows, int groupRow);
+    QString typeLabel(int row) const;
+
     void clear();
     CheatEntry& entry(int row) { return entries_[static_cast<size_t>(row)]; }
     const std::vector<CheatEntry>& entries() const { return entries_; }
@@ -75,11 +105,31 @@ public:
     bool importCheatEngine(const QString& path, QString* error);
     QString processName;
 
+    // Commentaires et marque-pages du désassembleur, enregistrés avec la table. L'adresse est une
+    // expression ("module"+décalage) pour rester valable d'une partie à l'autre.
+    struct Note {
+        QString address;
+        QString text;
+    };
+    const QList<Note>& comments() const { return comments_; }
+    const QList<Note>& bookmarks() const { return bookmarks_; }
+    void setComment(const QString& address, const QString& text); // texte vide : supprime
+    void addBookmark(const QString& address, const QString& name);
+    void removeBookmark(const QString& address);
+
 signals:
     void modified();
+    void notesChanged();
     void errorOccurred(const QString& message);
+    // Lignes ajoutées, déplacées, repliées… : la vue doit recalculer les lignes masquées.
+    void structureChanged();
 
 private:
+    QList<Note> comments_, bookmarks_;
+    bool setLeafActive(int row, bool on, QString* error);
+    // Remplace des blocs entiers : retire les lignes de tops (et leur contenu), puis les réinsère
+    // au niveau baseDepth à la position donnée (comptée dans la table sans ces lignes).
+    void reinsertBlocks(const QList<int>& tops, int insertAt, int baseDepth, const CheatEntry* header);
     cm::Process& proc_;
     std::vector<CheatEntry> entries_;
 };

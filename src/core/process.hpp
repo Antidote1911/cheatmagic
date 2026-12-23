@@ -1,6 +1,7 @@
 // CheatMagic - accès à la mémoire d'un processus (Linux / Windows).
 #pragma once
 
+#include <array>
 #include <cstdint>
 #include <cstring>
 #include <memory>
@@ -72,6 +73,9 @@ public:
     std::optional<uint64_t> readPointer(uint64_t address) const;
     // Écrit, y compris dans les pages en lecture seule (code).
     bool write(uint64_t address, const void* buffer, size_t size);
+    // Sans passer par le débogueur attaché (octets réels, int3 compris).
+    size_t readRaw(uint64_t address, void* buffer, size_t size) const;
+    bool writeRaw(uint64_t address, const void* buffer, size_t size);
     bool write(uint64_t address, const std::vector<uint8_t>& data) { return write(address, data.data(), data.size()); }
 
     std::vector<MemoryRegion> regions() const;
@@ -81,6 +85,15 @@ public:
     std::optional<ModuleInfo> moduleAt(uint64_t address) const;
     // "module+offset" si l'adresse est dans un module, sinon hexadécimal.
     std::string describeAddress(uint64_t address) const;
+
+    // Réserve 'size' octets lisibles, inscriptibles et exécutables dans le processus, si possible à
+    // moins de 2 Gio de 'nearAddress' (sauts rel32 depuis le code du jeu). Linux : appel mmap exécuté par le
+    // processus lui-même (ptrace) ; Windows : VirtualAllocEx.
+    std::optional<uint64_t> allocate(size_t size, uint64_t nearAddress = 0);
+    bool release(uint64_t address, size_t size);
+    // Appelle la fonction 'function' du processus (convention System V, 6 arguments au plus) depuis son
+    // thread principal et renvoie rax. Linux 64 bits uniquement (ptrace) ; le débogueur intégré doit être détaché.
+    std::optional<uint64_t> callFunction(uint64_t function, const std::array<uint64_t, 6>& args, std::string* error);
 
     bool suspend();
     bool resume();

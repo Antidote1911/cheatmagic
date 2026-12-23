@@ -160,12 +160,11 @@ void Engine::apply(size_t i)
         } else {
             int64_t v = 0;
             std::memcpy(&v, cur.data(), sz);
-            if (sz < 8 && (v >> (sz * 8 - 1)) & 1 && c.type != ValueType::Byte) v |= ~((int64_t(1) << (sz * 8)) - 1);
-            v += parseInt(c.value, c.hex).value_or(0);
+            v += parseInt(c.value, c.hex).value_or(0); // modulo 2^n : le signe ne change pas les octets écrits
             std::memcpy(out.data(), &v, sz);
         }
         proc_.write(*addr, out);
-        say(c.name + T(" : ") + formatValue(c.type, out.data(), sz));
+        say(c.name + T(" : ") + formatValue(c.type, out.data(), sz, false, c.sign));
         return;
     }
     }
