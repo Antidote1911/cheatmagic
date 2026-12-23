@@ -41,7 +41,7 @@ jobs:
         run: |
           dist=dist/cheatmagic
           mkdir -p "$dist"
-          cp build/cheatmagic.exe LICENSE README.md "$dist/"
+          cp build/cheatmagic.exe LICENSE README.md README.fr.md "$dist/"
           cp -r build/stubs "$dist/stubs"
           # Sans les traductions de windeployqt (il lui faut lconvert) : on ne copie que les
           # boutons standard de Qt en français.
